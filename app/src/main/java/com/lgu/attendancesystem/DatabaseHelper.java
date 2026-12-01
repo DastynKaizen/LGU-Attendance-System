@@ -177,6 +177,31 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return db.insert("USERS", null, values) != -1;
     }
 
+    public boolean upsertUser(String fullName, String role, int barangayId, int age, String address, String profilePhotoPath, String username, String password) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put("full_name", fullName);
+        values.put("employee_type", role.equals("COORDINATOR") ? "LGU Employee" : (role.equals("WATCHMAN") ? "Security Personnel" : "Community Field Worker"));
+        values.put("role_code", role);
+        values.put("barangay_id", barangayId);
+        values.put("age", age);
+        values.put("address", address);
+        values.put("profile_photo_path", profilePhotoPath);
+        values.put("username", username);
+        values.put("password_hash", password);
+        values.put("is_active", 1);
+
+        Cursor cursor = db.rawQuery("SELECT user_id FROM USERS WHERE username = ?", new String[]{username});
+        boolean success;
+        if (cursor.moveToFirst()) {
+            success = db.update("USERS", values, "username = ?", new String[]{username}) > 0;
+        } else {
+            success = db.insert("USERS", null, values) != -1;
+        }
+        cursor.close();
+        return success;
+    }
+
     public Cursor getWorkersForBarangay(long barangayId) {
         SQLiteDatabase db = this.getReadableDatabase();
         return db.rawQuery("SELECT user_id, full_name, role_code, employee_type, age, address, profile_photo_path FROM USERS WHERE barangay_id = ? ORDER BY full_name ASC", new String[]{String.valueOf(barangayId)});

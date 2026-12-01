@@ -55,6 +55,21 @@ public class User {
         this.isActive = 1;
     }
 
+    public User(String fullName, String employeeType, String roleCode,
+                long barangayId, int age, String address, String profilePhotoPath,
+                String username, String passwordHash) {
+        this.fullName = fullName;
+        this.employeeType = employeeType;
+        this.roleCode = roleCode;
+        this.barangayId = barangayId;
+        this.age = age;
+        this.address = address;
+        this.profilePhotoPath = profilePhotoPath;
+        this.username = username;
+        this.passwordHash = passwordHash;
+        this.isActive = 1;
+    }
+
     public boolean canApproveLogs() {
         return "HRMO_ADMIN".equals(roleCode);
     }

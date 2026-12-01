@@ -212,7 +212,7 @@ public class CoordinatorActivity extends AppCompatActivity {
             public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
                 if (response.isSuccessful() && response.body() != null) {
                     for (com.lgu.attendancesystem.model.User user : response.body()) {
-                        dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
+                        dbHelper.upsertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
                     }
                 }
                 loadWorkerList();

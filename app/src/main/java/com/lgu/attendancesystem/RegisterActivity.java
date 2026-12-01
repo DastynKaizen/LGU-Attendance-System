@@ -154,9 +154,9 @@ public class RegisterActivity extends AppCompatActivity {
 
         boolean success = dbHelper.insertUser(name, role, (int) barangayId, age, address, photoUrl, user, pass);
         if (success) {
-            // SYNC TO SUPABASE CLOUD API
-            com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(0, name, empType, role, barangayId, age, address, photoUrl, user, pass);
-            com.lgu.attendancesystem.network.ApiClient.getClient().registerUser(cloudUser).enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
+            // SYNC TO SUPABASE CLOUD API (Note: user_id is omitted so Supabase auto-increments it)
+            com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(name, empType, role, barangayId, age, address, photoUrl, user, pass);
+            com.lgu.attendancesystem.network.ApiClient.getClient().registerUser(cloudUser).enqueue(new Callback<>() {
                 @Override
                 public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
                     Toast.makeText(RegisterActivity.this, "Registration Successful & Synced to Cloud!", Toast.LENGTH_SHORT).show();
