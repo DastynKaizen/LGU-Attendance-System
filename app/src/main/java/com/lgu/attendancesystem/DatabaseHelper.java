@@ -237,6 +237,21 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return db.update("ATTENDANCE", values, "log_id = ?", new String[]{String.valueOf(logId)}) > 0;
     }
 
+    public boolean deleteAttendanceLog(long logId) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        return db.delete("ATTENDANCE", "log_id = ?", new String[]{String.valueOf(logId)}) > 0;
+    }
+
+    public boolean resubmitAttendanceLog(long logId, String newPhotoPath, String newTimestamp) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put("photo_path", newPhotoPath);
+        values.put("time_in", newTimestamp);
+        values.put("hrmo_approval", "Pending Coordinator");
+        values.put("approval_timestamp", newTimestamp);
+        return db.update("ATTENDANCE", values, "log_id = ?", new String[]{String.valueOf(logId)}) > 0;
+    }
+
     public Cursor getAttendanceForUser(long userId) {
         SQLiteDatabase db = this.getReadableDatabase();
         return db.rawQuery("SELECT log_id, user_id, time_in, time_out, shift_type, gps_location, photo_path, time_out_photo_path, hrmo_approval, approval_timestamp " +

@@ -49,7 +49,9 @@ public class CfwActivity extends AppCompatActivity {
     private Button btnTabShifts, btnTabMemos, btnCheckIn;
 
     private static final int CAMERA_START_CODE = 201;
+    private static final int CAMERA_RESUBMIT_CODE = 203;
     private String currentStatusFilter = "ALL";
+    private long selectedLogIdForResubmit = -1;
     private String workerFullName = "";
 
     @Override
@@ -304,6 +306,7 @@ public class CfwActivity extends AppCompatActivity {
         boolean hasMatchingDocs = false;
 
         do {
+            long logId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
             String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
             String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
             String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
@@ -337,8 +340,8 @@ public class CfwActivity extends AppCompatActivity {
 
             TextView tv = new TextView(this);
             String info = "Deployment: " + (shiftType != null ? shiftType.replace("_", " ") : "CFW Deployment") +
-                    "\nStart: " + (timeIn != null ? timeIn : "N/A") +
-                    (timeOut != null && !timeOut.isEmpty() ? "\nEnd: " + timeOut : "") +
+                    "\nStart Date/Time: " + (timeIn != null ? timeIn : "N/A") +
+                    (timeOut != null && !timeOut.isEmpty() ? "\nEnd Date/Time: " + timeOut : "") +
                     "\nSite: " + (gps != null ? gps : "N/A");
             tv.setText(info);
             tv.setTextSize(14);
@@ -381,6 +384,64 @@ public class CfwActivity extends AppCompatActivity {
                     }
                 }
                 card.addView(img);
+            }
+
+            if ("Rejected".equalsIgnoreCase(approval)) {
+                LinearLayout actionLayout = new LinearLayout(this);
+                actionLayout.setOrientation(LinearLayout.HORIZONTAL);
+                actionLayout.setPadding(0, 24, 0, 0);
+
+                GradientDrawable btnResubmitBg = new GradientDrawable();
+                btnResubmitBg.setColor(Color.parseColor("#0093E9"));
+                btnResubmitBg.setCornerRadius(20f);
+                Button btnResubmit = new Button(this);
+                btnResubmit.setText("📷 Retake Photo & Resubmit");
+                btnResubmit.setBackground(btnResubmitBg);
+                btnResubmit.setTextColor(Color.WHITE);
+                btnResubmit.setTextSize(11f);
+                btnResubmit.setAllCaps(false);
+                LinearLayout.LayoutParams bp1 = new LinearLayout.LayoutParams(0, 110, 1.2f);
+                bp1.setMargins(0, 0, 12, 0);
+                btnResubmit.setLayoutParams(bp1);
+                long currentLogId = logId;
+                btnResubmit.setOnClickListener(v -> {
+                    selectedLogIdForResubmit = currentLogId;
+                    if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_RESUBMIT_CODE);
+                    } else {
+                        Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                        startActivityForResult(cameraIntent, CAMERA_RESUBMIT_CODE);
+                    }
+                });
+
+                GradientDrawable btnDeleteBg = new GradientDrawable();
+                btnDeleteBg.setColor(Color.parseColor("#D32F2F"));
+                btnDeleteBg.setCornerRadius(20f);
+                Button btnDelete = new Button(this);
+                btnDelete.setText("🗑️ Delete");
+                btnDelete.setBackground(btnDeleteBg);
+                btnDelete.setTextColor(Color.WHITE);
+                btnDelete.setTextSize(11f);
+                btnDelete.setAllCaps(false);
+                LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(0, 110, 0.8f);
+                btnDelete.setLayoutParams(bp2);
+                btnDelete.setOnClickListener(v -> {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Delete Record?")
+                            .setMessage("Are you sure you want to delete this rejected log?")
+                            .setPositiveButton("Delete", (dialog, which) -> {
+                                dbHelper.deleteAttendanceLog(currentLogId);
+                                Toast.makeText(this, "Log deleted.", Toast.LENGTH_SHORT).show();
+                                loadCleanTray();
+                                updateShiftButtonState();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                });
+
+                actionLayout.addView(btnResubmit);
+                actionLayout.addView(btnDelete);
+                card.addView(actionLayout);
             }
 
             layoutCfwContent.addView(card);
@@ -493,6 +554,30 @@ public class CfwActivity extends AppCompatActivity {
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == CAMERA_RESUBMIT_CODE && resultCode == RESULT_OK && data != null) {
+            Bundle extras = data.getExtras();
+            if (extras != null && selectedLogIdForResubmit != -1) {
+                Bitmap imageBitmap = (Bitmap) extras.get("data");
+                if (imageBitmap != null) {
+                    try {
+                        File photoFile = new File(getCacheDir(), "resubmit_" + System.currentTimeMillis() + ".jpg");
+                        FileOutputStream fos = new FileOutputStream(photoFile);
+                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                        fos.close();
+
+                        String now = getCurrentDateTime();
+                        dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, photoFile.getAbsolutePath(), now);
+                        Toast.makeText(this, "📸 Photo Resubmitted! Sent back to Coordinator & HRMO Admin for approval.", Toast.LENGTH_LONG).show();
+                        selectedLogIdForResubmit = -1;
+                        loadCleanTray();
+                        updateShiftButtonState();
+                    } catch (Exception e) {
+                        Log.e("CfwActivity", "Error resubmitting photo", e);
+                    }
+                }
+            }
+        }
 
         if (requestCode == CAMERA_START_CODE && resultCode == RESULT_OK && data != null) {
             Bundle extras = data.getExtras();
