@@ -5,9 +5,11 @@ import com.lgu.attendancesystem.model.Attendance;
 import com.lgu.attendancesystem.model.DtrRecord;
 import com.lgu.attendancesystem.model.Memo;
 import java.util.List;
+import java.util.Map;
 import retrofit2.Call;
 import retrofit2.http.GET;
 import retrofit2.http.POST;
+import retrofit2.http.PATCH;
 import retrofit2.http.Body;
 import retrofit2.http.Query;
 
@@ -32,6 +34,9 @@ public interface ApiInterface {
 
     @POST("attendance_logs")
     Call<List<Attendance>> submitAttendance(@Body Attendance attendance);
+
+    @PATCH("attendance_logs")
+    Call<List<Attendance>> updateAttendanceStatus(@Query("log_id") String logIdFilter, @Body Map<String, Object> updates);
 
     // MEMOS
     @GET("memos?select=*")

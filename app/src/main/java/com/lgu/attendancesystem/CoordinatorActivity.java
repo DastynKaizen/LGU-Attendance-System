@@ -21,14 +21,22 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.lgu.attendancesystem.model.Attendance;
 import com.lgu.attendancesystem.model.NotificationItem;
+import com.lgu.attendancesystem.network.ApiClient;
 import com.squareup.picasso.Picasso;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import retrofit2.Call;
+import retrofit2.Callback;
+import retrofit2.Response;
 
 public class CoordinatorActivity extends AppCompatActivity {
 
@@ -40,6 +48,14 @@ public class CoordinatorActivity extends AppCompatActivity {
     private Button btnTabAnnouncements, btnTabLogs, btnTabWorkers;
 
     private ExecutorService executorService = Executors.newFixedThreadPool(4);
+    private Handler autoRefreshHandler = new Handler(Looper.getMainLooper());
+    private Runnable autoRefreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            syncCloudAttendanceData();
+            autoRefreshHandler.postDelayed(this, 5000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,6 +77,7 @@ public class CoordinatorActivity extends AppCompatActivity {
 
         fetchCoordinatorBarangay(tvTitle);
         loadMemos();
+        syncCloudAttendanceData();
 
         View btnBell = findViewById(R.id.btnNotificationBellCoord);
         View badgeView = findViewById(R.id.badgeNotificationCoord);
@@ -97,6 +114,51 @@ public class CoordinatorActivity extends AppCompatActivity {
             startActivity(new Intent(CoordinatorActivity.this, MainActivity.class));
             finish();
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        autoRefreshHandler.post(autoRefreshRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        autoRefreshHandler.removeCallbacks(autoRefreshRunnable);
+    }
+
+    private void syncCloudAttendanceData() {
+        ApiClient.getClient().getAttendanceLogs().enqueue(new Callback<List<Attendance>>() {
+            @Override
+            public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {
+                if (response.isSuccessful() && response.body() != null) {
+                    for (Attendance att : response.body()) {
+                        long userId = 1;
+                        try { userId = Long.parseLong(att.getUserId()); } catch (Exception ignored) {}
+                        dbHelper.insertAttendance(userId, att.getTimestamp(), att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getStatus());
+                    }
+                }
+                loadShiftLogs();
+            }
+
+            @Override
+            public void onFailure(Call<List<Attendance>> call, Throwable t) {
+                loadShiftLogs();
+            }
+        });
+    }
+
+    private void updateLogStatus(int logId, String newStatus) {
+        dbHelper.updateAttendanceApproval(logId, newStatus);
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("status", newStatus);
+        ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(new Callback<List<Attendance>>() {
+            @Override public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {}
+            @Override public void onFailure(Call<List<Attendance>> call, Throwable t) {}
+        });
+        Toast.makeText(this, "Log " + newStatus, Toast.LENGTH_SHORT).show();
+        loadShiftLogs();
     }
 
     private void fetchCoordinatorBarangay(TextView tvTitle) {
@@ -145,9 +207,9 @@ public class CoordinatorActivity extends AppCompatActivity {
     }
 
     private void syncCloudWorkersAndLoadRoster() {
-        com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + coordinatorBarangayId).enqueue(new retrofit2.Callback<List<com.lgu.attendancesystem.model.User>>() {
+        ApiClient.getClient().getUsersByBarangay("eq." + coordinatorBarangayId).enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
             @Override
-            public void onResponse(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<List<com.lgu.attendancesystem.model.User>> response) {
+            public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
                 if (response.isSuccessful() && response.body() != null) {
                     for (com.lgu.attendancesystem.model.User user : response.body()) {
                         dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
@@ -157,7 +219,7 @@ public class CoordinatorActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onFailure(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+            public void onFailure(Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
                 loadWorkerList();
             }
         });
@@ -416,12 +478,6 @@ public class CoordinatorActivity extends AppCompatActivity {
         } while (cursor.moveToNext());
 
         cursor.close();
-    }
-
-    private void updateLogStatus(int logId, String newStatus) {
-        dbHelper.updateAttendanceApproval(logId, newStatus);
-        Toast.makeText(this, "Log " + newStatus, Toast.LENGTH_SHORT).show();
-        loadShiftLogs();
     }
 
     private void loadMemos() {

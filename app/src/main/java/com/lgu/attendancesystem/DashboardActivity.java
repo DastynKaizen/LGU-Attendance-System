@@ -28,7 +28,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.lgu.attendancesystem.model.Attendance;
 import com.lgu.attendancesystem.model.NotificationItem;
+import com.lgu.attendancesystem.network.ApiClient;
 import com.squareup.picasso.Picasso;
 
 import java.io.File;
@@ -43,6 +45,10 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import retrofit2.Call;
+import retrofit2.Callback;
+import retrofit2.Response;
+
 public class DashboardActivity extends AppCompatActivity {
 
     private DatabaseHelper dbHelper;
@@ -50,9 +56,18 @@ public class DashboardActivity extends AppCompatActivity {
     private View layoutTabs;
     private Button btnTabEndorsed, btnTabApproved, btnTabRejected, btnTabTeam, btnBackToBarangays;
     private String currentViewBarangay = null;
+    private String currentStatusFilter = "Endorsed";
     private ArrayList<String> barangayList;
 
     private ExecutorService executorService = Executors.newFixedThreadPool(4);
+    private Handler autoRefreshHandler = new Handler(Looper.getMainLooper());
+    private Runnable autoRefreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            syncCloudAttendanceData();
+            autoRefreshHandler.postDelayed(this, 5000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,7 +86,7 @@ public class DashboardActivity extends AppCompatActivity {
         Button btnCreateMemo = findViewById(R.id.btnCreateMemo);
 
         loadBarangayList();
-        loadBarangayDirectory();
+        syncCloudAttendanceData();
 
         View btnBell = findViewById(R.id.btnNotificationBellDashboard);
         View badgeView = findViewById(R.id.badgeNotificationDashboard);
@@ -115,9 +130,9 @@ public class DashboardActivity extends AppCompatActivity {
             loadBarangayDirectory();
         });
 
-        btnTabEndorsed.setOnClickListener(v -> { setTabActive(btnTabEndorsed); loadLogs("Endorsed"); });
-        btnTabApproved.setOnClickListener(v -> { setTabActive(btnTabApproved); loadLogs("Approved"); });
-        btnTabRejected.setOnClickListener(v -> { setTabActive(btnTabRejected); loadLogs("Rejected"); });
+        btnTabEndorsed.setOnClickListener(v -> { currentStatusFilter = "Endorsed"; setTabActive(btnTabEndorsed); loadLogs(currentStatusFilter); });
+        btnTabApproved.setOnClickListener(v -> { currentStatusFilter = "Approved"; setTabActive(btnTabApproved); loadLogs(currentStatusFilter); });
+        btnTabRejected.setOnClickListener(v -> { currentStatusFilter = "Rejected"; setTabActive(btnTabRejected); loadLogs(currentStatusFilter); });
         btnTabTeam.setOnClickListener(v -> { setTabActive(btnTabTeam); loadTeamRoster(); });
 
         btnLogout.setOnClickListener(v -> {
@@ -125,6 +140,57 @@ public class DashboardActivity extends AppCompatActivity {
             sharedPreferences.edit().clear().apply();
             startActivity(new Intent(DashboardActivity.this, MainActivity.class));
             finish();
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        autoRefreshHandler.post(autoRefreshRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        autoRefreshHandler.removeCallbacks(autoRefreshRunnable);
+    }
+
+    private void syncCloudAttendanceData() {
+        ApiClient.getClient().getAttendanceLogs().enqueue(new Callback<List<Attendance>>() {
+            @Override
+            public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {
+                if (response.isSuccessful() && response.body() != null) {
+                    for (Attendance att : response.body()) {
+                        long userId = 1;
+                        try { userId = Long.parseLong(att.getUserId()); } catch (Exception ignored) {}
+                        dbHelper.insertAttendance(userId, att.getTimestamp(), att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getStatus());
+                    }
+                }
+                if (currentViewBarangay != null) {
+                    loadLogs(currentStatusFilter);
+                } else {
+                    loadBarangayDirectory();
+                }
+            }
+
+            @Override
+            public void onFailure(Call<List<Attendance>> call, Throwable t) {
+                if (currentViewBarangay != null) {
+                    loadLogs(currentStatusFilter);
+                } else {
+                    loadBarangayDirectory();
+                }
+            }
+        });
+    }
+
+    private void updateCloudAttendanceStatus(int logId, String newStatus) {
+        dbHelper.updateAttendanceApproval(logId, newStatus);
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("status", newStatus);
+        ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(new Callback<List<Attendance>>() {
+            @Override public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {}
+            @Override public void onFailure(Call<List<Attendance>> call, Throwable t) {}
         });
     }
 
@@ -255,6 +321,7 @@ public class DashboardActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         executorService.shutdown();
+        autoRefreshHandler.removeCallbacks(autoRefreshRunnable);
     }
 
     private View createBarangayCard(String bName, int pendingCount) {
@@ -528,7 +595,7 @@ public class DashboardActivity extends AppCompatActivity {
                 bp1.setMargins(0, 0, 12, 0);
                 btnApprove.setLayoutParams(bp1);
                 btnApprove.setOnClickListener(v -> {
-                    dbHelper.updateAttendanceApproval((int) logId, "Approved");
+                    updateCloudAttendanceStatus((int) logId, "Approved");
                     Toast.makeText(this, "Log Approved!", Toast.LENGTH_SHORT).show();
                     loadLogs(statusFilter);
                 });
@@ -544,7 +611,7 @@ public class DashboardActivity extends AppCompatActivity {
                 bp2.setMargins(12, 0, 0, 0);
                 btnReject.setLayoutParams(bp2);
                 btnReject.setOnClickListener(v -> {
-                    dbHelper.updateAttendanceApproval((int) logId, "Rejected");
+                    updateCloudAttendanceStatus((int) logId, "Rejected");
                     Toast.makeText(this, "Log Rejected!", Toast.LENGTH_SHORT).show();
                     loadLogs(statusFilter);
                 });
@@ -581,9 +648,9 @@ public class DashboardActivity extends AppCompatActivity {
         long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
 
         if (brgyId != -1) {
-            com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + brgyId).enqueue(new retrofit2.Callback<List<com.lgu.attendancesystem.model.User>>() {
+            ApiClient.getClient().getUsersByBarangay("eq." + brgyId).enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
                 @Override
-                public void onResponse(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<List<com.lgu.attendancesystem.model.User>> response) {
+                public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
                     if (response.isSuccessful() && response.body() != null) {
                         for (com.lgu.attendancesystem.model.User user : response.body()) {
                             dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
@@ -593,7 +660,7 @@ public class DashboardActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void onFailure(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                public void onFailure(Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
                     renderLocalTeamRoster(brgyId);
                 }
             });
