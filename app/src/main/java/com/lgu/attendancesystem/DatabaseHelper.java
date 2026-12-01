@@ -226,6 +226,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         ContentValues values = new ContentValues();
         values.put("time_out", timeOut);
         values.put("time_out_photo_path", timeOutPhotoPath);
+        values.put("hrmo_approval", "Pending Coordinator");
         return db.update("ATTENDANCE", values, "log_id = ?", new String[]{String.valueOf(logId)}) > 0;
     }
 

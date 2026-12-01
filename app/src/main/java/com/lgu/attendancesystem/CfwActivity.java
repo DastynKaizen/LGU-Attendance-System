@@ -609,7 +609,15 @@ public class CfwActivity extends AppCompatActivity {
                             fos.close();
 
                             dbHelper.updateAttendanceTimeOut(activeLogId, now, photoFile.getAbsolutePath());
-                            Toast.makeText(this, "🎉 Shift Ended & Completed Successfully!", Toast.LENGTH_LONG).show();
+
+                            // SYNC END SHIFT TO SUPABASE CLOUD
+                            com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, captureFormattedLocation("📍 End Shift Site"), photoFile.getAbsolutePath(), "TIME_OUT", "Pending Coordinator");
+                            com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
+                                @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                            });
+
+                            Toast.makeText(this, "🎉 End Shift Submitted! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
                         } else {
                             File photoFile = new File(getCacheDir(), "cfw_start_" + System.currentTimeMillis() + ".jpg");
                             FileOutputStream fos = new FileOutputStream(photoFile);
@@ -619,6 +627,14 @@ public class CfwActivity extends AppCompatActivity {
                             String checkInLocation = captureFormattedLocation("📍 Check-In Site");
                             dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
                             dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+
+                            // SYNC START SHIFT TO SUPABASE CLOUD
+                            com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, checkInLocation, photoFile.getAbsolutePath(), "TIME_IN", "Pending Coordinator");
+                            com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
+                                @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                            });
+
                             Toast.makeText(this, "Deployment Started! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
                         }
 
