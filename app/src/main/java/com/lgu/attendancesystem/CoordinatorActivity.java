@@ -145,9 +145,9 @@ public class CoordinatorActivity extends AppCompatActivity {
     }
 
     private void syncCloudWorkersAndLoadRoster() {
-        com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + coordinatorBarangayId).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+        com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + coordinatorBarangayId).enqueue(new retrofit2.Callback<List<com.lgu.attendancesystem.model.User>>() {
             @Override
-            public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
+            public void onResponse(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<List<com.lgu.attendancesystem.model.User>> response) {
                 if (response.isSuccessful() && response.body() != null) {
                     for (com.lgu.attendancesystem.model.User user : response.body()) {
                         dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
@@ -157,7 +157,7 @@ public class CoordinatorActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+            public void onFailure(retrofit2.Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
                 loadWorkerList();
             }
         });
@@ -259,12 +259,15 @@ public class CoordinatorActivity extends AppCompatActivity {
             long logId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
             String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
             String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
             String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
             String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
             String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
+            String timeOutPhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("time_out_photo_path"));
             String status = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
 
             if (gps == null) gps = "No GPS Recorded";
+            boolean isCompleted = timeOut != null && !timeOut.isEmpty();
 
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -280,26 +283,43 @@ public class CoordinatorActivity extends AppCompatActivity {
             params.setMargins(16, 16, 16, 32);
             card.setLayoutParams(params);
 
+            // Shift Stage Badge
+            TextView stageBadge = new TextView(this);
+            stageBadge.setText(isCompleted ? "🏁 TIME_OUT / SHIFT COMPLETED" : "🟢 TIME_IN / START SHIFT");
+            stageBadge.setTextSize(12);
+            stageBadge.setTypeface(null, Typeface.BOLD);
+            stageBadge.setTextColor(Color.WHITE);
+            stageBadge.setPadding(24, 8, 24, 8);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(isCompleted ? Color.parseColor("#1565C0") : Color.parseColor("#006C4C"));
+            badgeBg.setCornerRadius(16f);
+            stageBadge.setBackground(badgeBg);
+            card.addView(stageBadge);
+
             TextView tv = new TextView(this);
-            tv.setText(name +
+            tv.setText("👤 Worker: " + name +
                     "\nType: " + (shiftType != null ? shiftType.replace("_", " ") : "Shift") +
-                    "\nTime: " + (timeIn != null ? timeIn : "N/A") +
-                    "\nSite: " + gps);
+                    "\nStart Date/Time: " + (timeIn != null ? timeIn : "N/A") +
+                    (isCompleted ? "\nEnd Date/Time: " + timeOut : "") +
+                    "\n" + (gps.startsWith("📍") ? gps : "📍 Site: " + gps));
             tv.setTextSize(14);
             tv.setTextColor(Color.parseColor("#111827"));
             tv.setTypeface(null, Typeface.BOLD);
             tv.setLineSpacing(4f, 1.2f);
+            tv.setPadding(0, 16, 0, 0);
             card.addView(tv);
 
+            // Check-In Photo
             if (photoPath != null && !photoPath.isEmpty()) {
                 TextView lblStart = new TextView(this);
-                lblStart.setText("📸 Shift Proof (Tap to Enlarge):");
-                lblStart.setTextColor(Color.parseColor("#2E7D32"));
+                lblStart.setText("📸 Check-In Photo (Start Shift):");
+                lblStart.setTextColor(Color.parseColor("#0093E9"));
+                lblStart.setTypeface(null, Typeface.BOLD);
                 lblStart.setPadding(0, 24, 0, 8);
                 card.addView(lblStart);
 
                 ImageView imgStart = new ImageView(this);
-                LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(-1, 600);
+                LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(-1, 500);
                 imgStart.setLayoutParams(imgParams);
                 imgStart.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
@@ -308,11 +328,37 @@ public class CoordinatorActivity extends AppCompatActivity {
                 } else {
                     File imgFile = new File(photoPath);
                     if (imgFile.exists()) {
-                        loadImageAsync(imgFile.getAbsolutePath(), imgStart, 600);
+                        loadImageAsync(imgFile.getAbsolutePath(), imgStart, 500);
                     }
                 }
                 imgStart.setOnClickListener(v -> showFullScreenImageDialog(photoPath));
                 card.addView(imgStart);
+            }
+
+            // End Shift Photo
+            if (timeOutPhotoPath != null && !timeOutPhotoPath.isEmpty()) {
+                TextView lblEnd = new TextView(this);
+                lblEnd.setText("🏁 End Shift Photo (Complete Shift):");
+                lblEnd.setTextColor(Color.parseColor("#006C4C"));
+                lblEnd.setTypeface(null, Typeface.BOLD);
+                lblEnd.setPadding(0, 24, 0, 8);
+                card.addView(lblEnd);
+
+                ImageView imgEnd = new ImageView(this);
+                LinearLayout.LayoutParams imgParamsEnd = new LinearLayout.LayoutParams(-1, 500);
+                imgEnd.setLayoutParams(imgParamsEnd);
+                imgEnd.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+                if (timeOutPhotoPath.startsWith("http://") || timeOutPhotoPath.startsWith("https://")) {
+                    Picasso.get().load(timeOutPhotoPath).placeholder(android.R.drawable.ic_menu_gallery).into(imgEnd);
+                } else {
+                    File imgFileEnd = new File(timeOutPhotoPath);
+                    if (imgFileEnd.exists()) {
+                        loadImageAsync(imgFileEnd.getAbsolutePath(), imgEnd, 500);
+                    }
+                }
+                imgEnd.setOnClickListener(v -> showFullScreenImageDialog(timeOutPhotoPath));
+                card.addView(imgEnd);
             }
 
             if ("Pending Coordinator".equals(status) || "PENDING".equalsIgnoreCase(status)) {

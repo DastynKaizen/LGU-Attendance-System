@@ -261,14 +261,14 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     public Cursor getAttendanceForBarangay(long barangayId) {
         SQLiteDatabase db = this.getReadableDatabase();
-        return db.rawQuery("SELECT a.log_id, a.user_id, u.full_name, a.time_in, a.time_out, a.shift_type, a.gps_location, a.photo_path, a.hrmo_approval, a.approval_timestamp " +
+        return db.rawQuery("SELECT a.log_id, a.user_id, u.full_name, a.time_in, a.time_out, a.shift_type, a.gps_location, a.photo_path, a.time_out_photo_path, a.hrmo_approval, a.approval_timestamp " +
                 "FROM ATTENDANCE a INNER JOIN USERS u ON a.user_id = u.user_id " +
                 "WHERE u.barangay_id = ? ORDER BY a.log_id DESC", new String[]{String.valueOf(barangayId)});
     }
 
     public Cursor getAllAttendance() {
         SQLiteDatabase db = this.getReadableDatabase();
-        return db.rawQuery("SELECT a.log_id, a.user_id, u.full_name, b.barangay_name, a.time_in, a.time_out, a.shift_type, a.gps_location, a.photo_path, a.hrmo_approval, a.approval_timestamp " +
+        return db.rawQuery("SELECT a.log_id, a.user_id, u.full_name, b.barangay_name, a.time_in, a.time_out, a.shift_type, a.gps_location, a.photo_path, a.time_out_photo_path, a.hrmo_approval, a.approval_timestamp " +
                 "FROM ATTENDANCE a INNER JOIN USERS u ON a.user_id = u.user_id LEFT JOIN BARANGAYS b ON u.barangay_id = b.barangay_id " +
                 "ORDER BY a.log_id DESC", null);
     }

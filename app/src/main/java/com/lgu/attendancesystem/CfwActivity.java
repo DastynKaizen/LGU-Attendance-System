@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.location.Address;
@@ -57,7 +56,6 @@ public class CfwActivity extends AppCompatActivity {
     private long selectedLogIdForResubmit = -1;
     private String workerFullName = "";
 
-    private Uri currentCameraPhotoUri;
     private File currentCameraPhotoFile;
 
     @Override
@@ -152,10 +150,10 @@ public class CfwActivity extends AppCompatActivity {
     private void launchHighResCamera(int requestCode) {
         try {
             currentCameraPhotoFile = new File(getCacheDir(), "highres_" + System.currentTimeMillis() + ".jpg");
-            currentCameraPhotoUri = FileProvider.getUriForFile(this, "com.lgu.attendancesystem.fileprovider", currentCameraPhotoFile);
+            Uri photoUri = FileProvider.getUriForFile(this, "com.lgu.attendancesystem.fileprovider", currentCameraPhotoFile);
 
             Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
-            cameraIntent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, currentCameraPhotoUri);
+            cameraIntent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri);
             cameraIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             startActivityForResult(cameraIntent, requestCode);
         } catch (Exception e) {
@@ -333,6 +331,7 @@ public class CfwActivity extends AppCompatActivity {
             String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
             String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
             String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
+            String timeOutPhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("time_out_photo_path"));
             String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
             if (approval == null) approval = "Pending Coordinator";
 
@@ -359,16 +358,31 @@ public class CfwActivity extends AppCompatActivity {
             params.setMargins(16, 16, 16, 32);
             card.setLayoutParams(params);
 
+            // Shift Stage Badge
+            boolean isCompleted = timeOut != null && !timeOut.isEmpty();
+            TextView stageBadge = new TextView(this);
+            stageBadge.setText(isCompleted ? "🏁 TIME_OUT / SHIFT COMPLETED" : "🟢 TIME_IN / START SHIFT");
+            stageBadge.setTextSize(12);
+            stageBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+            stageBadge.setTextColor(Color.WHITE);
+            stageBadge.setPadding(24, 8, 24, 8);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(isCompleted ? Color.parseColor("#1565C0") : Color.parseColor("#006C4C"));
+            badgeBg.setCornerRadius(16f);
+            stageBadge.setBackground(badgeBg);
+            card.addView(stageBadge);
+
             TextView tv = new TextView(this);
             String info = "Deployment: " + (shiftType != null ? shiftType.replace("_", " ") : "CFW Deployment") +
                     "\nStart Date/Time: " + (timeIn != null ? timeIn : "N/A") +
-                    (timeOut != null && !timeOut.isEmpty() ? "\nEnd Date/Time: " + timeOut : "") +
+                    (isCompleted ? "\nEnd Date/Time: " + timeOut : "") +
                     "\nSite: " + (gps != null ? gps : "N/A");
             tv.setText(info);
             tv.setTextSize(14);
             tv.setTextColor(Color.parseColor("#111827"));
             tv.setTypeface(null, android.graphics.Typeface.BOLD);
             tv.setLineSpacing(4f, 1.2f);
+            tv.setPadding(0, 16, 0, 0);
             card.addView(tv);
 
             TextView txtStatus = new TextView(this);
@@ -389,10 +403,18 @@ public class CfwActivity extends AppCompatActivity {
             txtStatus.setGravity(android.view.Gravity.END);
             card.addView(txtStatus);
 
+            // Check-In Photo
             if (photoPath != null && !photoPath.isEmpty()) {
+                TextView lblStart = new TextView(this);
+                lblStart.setText("📸 Check-In Photo (Start Shift):");
+                lblStart.setTextColor(Color.parseColor("#0093E9"));
+                lblStart.setTypeface(null, android.graphics.Typeface.BOLD);
+                lblStart.setPadding(0, 16, 0, 8);
+                card.addView(lblStart);
+
                 ImageView img = new ImageView(this);
                 LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(-1, 400);
-                imgLp.setMargins(0, 24, 0, 0);
+                imgLp.setMargins(0, 0, 0, 16);
                 img.setLayoutParams(imgLp);
                 img.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
@@ -400,11 +422,33 @@ public class CfwActivity extends AppCompatActivity {
                     Picasso.get().load(photoPath).placeholder(R.drawable.ic_launcher_background).into(img);
                 } else {
                     File file = new File(photoPath);
-                    if (file.exists()) {
-                        Picasso.get().load(file).into(img);
-                    }
+                    if (file.exists()) Picasso.get().load(file).into(img);
                 }
                 card.addView(img);
+            }
+
+            // End Shift Photo
+            if (timeOutPhotoPath != null && !timeOutPhotoPath.isEmpty()) {
+                TextView lblEnd = new TextView(this);
+                lblEnd.setText("🏁 End Shift Photo (Complete Shift):");
+                lblEnd.setTextColor(Color.parseColor("#006C4C"));
+                lblEnd.setTypeface(null, android.graphics.Typeface.BOLD);
+                lblEnd.setPadding(0, 16, 0, 8);
+                card.addView(lblEnd);
+
+                ImageView imgEnd = new ImageView(this);
+                LinearLayout.LayoutParams imgLpEnd = new LinearLayout.LayoutParams(-1, 400);
+                imgLpEnd.setMargins(0, 0, 0, 16);
+                imgEnd.setLayoutParams(imgLpEnd);
+                imgEnd.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+                if (timeOutPhotoPath.startsWith("http")) {
+                    Picasso.get().load(timeOutPhotoPath).placeholder(R.drawable.ic_launcher_background).into(imgEnd);
+                } else {
+                    File fileEnd = new File(timeOutPhotoPath);
+                    if (fileEnd.exists()) Picasso.get().load(fileEnd).into(imgEnd);
+                }
+                card.addView(imgEnd);
             }
 
             if ("Rejected".equalsIgnoreCase(approval)) {
@@ -481,27 +525,35 @@ public class CfwActivity extends AppCompatActivity {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             LocationManager locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
             if (locationManager != null) {
-                lastLocation = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                if (lastLocation == null) {
-                    lastLocation = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                }
+                try {
+                    Location gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                    Location netLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                    if (gpsLoc != null && netLoc != null) {
+                        lastLocation = gpsLoc.getTime() > netLoc.getTime() ? gpsLoc : netLoc;
+                    } else {
+                        lastLocation = gpsLoc != null ? gpsLoc : netLoc;
+                    }
+                } catch (Exception ignored) {}
             }
         }
     }
 
     private String captureFormattedLocation(String defaultPrefix) {
+        fetchLastKnownLocation();
         if (lastLocation != null) {
             try {
                 Geocoder geocoder = new Geocoder(this, Locale.getDefault());
                 List<Address> addresses = geocoder.getFromLocation(lastLocation.getLatitude(), lastLocation.getLongitude(), 1);
                 if (addresses != null && !addresses.isEmpty()) {
                     Address addr = addresses.get(0);
-                    return addr.getLocality() + ", " + addr.getAdminArea();
+                    String feature = addr.getThoroughfare() != null ? addr.getThoroughfare() + ", " : "";
+                    String locality = addr.getLocality() != null ? addr.getLocality() : workerBarangayName;
+                    return String.format(Locale.getDefault(), "📍 %s%s (%.4f° N, %.4f° E)", feature, locality, lastLocation.getLatitude(), lastLocation.getLongitude());
                 }
             } catch (Exception ignored) {}
-            return String.format(Locale.getDefault(), "%.4f° N, %.4f° E", lastLocation.getLatitude(), lastLocation.getLongitude());
+            return String.format(Locale.getDefault(), "📍 %s (%.4f° N, %.4f° E)", workerBarangayName, lastLocation.getLatitude(), lastLocation.getLongitude());
         }
-        return workerBarangayName + ", Valencia City";
+        return "📍 " + workerBarangayName + ", Valencia City";
     }
 
     private String getCurrentDateTime() {
@@ -644,7 +696,7 @@ public class CfwActivity extends AppCompatActivity {
                         dbHelper.updateAttendanceTimeOut(activeLogId, now, photoPath);
 
                         // SYNC END SHIFT TO SUPABASE CLOUD
-                        com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, captureFormattedLocation("📍 End Shift Site"), photoPath, "TIME_OUT", "Pending Coordinator");
+                        com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, now, captureFormattedLocation("📍 End Shift Site"), photoPath, photoPath, "TIME_OUT", "Pending Coordinator");
                         com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
                             @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
                             @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
@@ -657,7 +709,7 @@ public class CfwActivity extends AppCompatActivity {
                         dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
 
                         // SYNC START SHIFT TO SUPABASE CLOUD
-                        com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, checkInLocation, photoPath, "TIME_IN", "Pending Coordinator");
+                        com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, null, checkInLocation, photoPath, null, "TIME_IN", "Pending Coordinator");
                         com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
                             @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
                             @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
