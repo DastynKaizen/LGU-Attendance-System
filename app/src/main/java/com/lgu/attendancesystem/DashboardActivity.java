@@ -528,6 +528,31 @@ public class DashboardActivity extends AppCompatActivity {
     private void loadTeamRoster() {
         layoutContentContainer.removeAllViews();
         long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
+
+        if (brgyId != -1) {
+            com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + brgyId).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+                @Override
+                public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
+                    if (response.isSuccessful() && response.body() != null) {
+                        for (com.lgu.attendancesystem.model.User user : response.body()) {
+                            dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
+                        }
+                    }
+                    renderLocalTeamRoster(brgyId);
+                }
+
+                @Override
+                public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                    renderLocalTeamRoster(brgyId);
+                }
+            });
+        } else {
+            renderLocalTeamRoster(brgyId);
+        }
+    }
+
+    private void renderLocalTeamRoster(long brgyId) {
+        layoutContentContainer.removeAllViews();
         Cursor cursor = brgyId != -1 ? dbHelper.getWorkersForBarangay(brgyId) : null;
 
         if (cursor == null || !cursor.moveToFirst()) {

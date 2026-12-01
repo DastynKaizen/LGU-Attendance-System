@@ -19,6 +19,7 @@ import com.lgu.attendancesystem.network.ImgBBClient;
 import com.lgu.attendancesystem.network.ImgBBResponse;
 
 import java.io.ByteArrayOutputStream;
+import java.util.List;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -149,10 +150,25 @@ public class RegisterActivity extends AppCompatActivity {
         int age = 0;
         try { age = Integer.parseInt(ageStr); } catch (Exception ignored) {}
 
+        String empType = role.equals("COORDINATOR") ? "LGU Employee" : (role.equals("WATCHMAN") ? "Security Personnel" : "Community Field Worker");
+
         boolean success = dbHelper.insertUser(name, role, (int) barangayId, age, address, photoUrl, user, pass);
         if (success) {
-            Toast.makeText(this, "Registration Successful!", Toast.LENGTH_SHORT).show();
-            finish();
+            // SYNC TO SUPABASE CLOUD API
+            com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(0, name, empType, role, barangayId, age, address, photoUrl, user, pass);
+            com.lgu.attendancesystem.network.ApiClient.getClient().registerUser(cloudUser).enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
+                @Override
+                public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
+                    Toast.makeText(RegisterActivity.this, "Registration Successful & Synced to Cloud!", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+
+                @Override
+                public void onFailure(Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                    Toast.makeText(RegisterActivity.this, "Registration Saved Locally!", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+            });
         } else {
             Toast.makeText(this, "Username already exists or registration failed.", Toast.LENGTH_LONG).show();
             btnRegister.setEnabled(true);

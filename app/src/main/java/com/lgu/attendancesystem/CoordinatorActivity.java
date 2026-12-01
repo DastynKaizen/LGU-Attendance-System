@@ -89,7 +89,7 @@ public class CoordinatorActivity extends AppCompatActivity {
 
         btnTabWorkers.setOnClickListener(v -> {
             setTabActive(btnTabWorkers, btnTabAnnouncements, btnTabLogs);
-            loadWorkerList();
+            syncCloudWorkersAndLoadRoster();
         });
 
         btnLogout.setOnClickListener(v -> {
@@ -141,6 +141,25 @@ public class CoordinatorActivity extends AppCompatActivity {
                     imageView.setImageBitmap(bitmap);
                 }
             });
+        });
+    }
+
+    private void syncCloudWorkersAndLoadRoster() {
+        com.lgu.attendancesystem.network.ApiClient.getClient().getUsersByBarangay("eq." + coordinatorBarangayId).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+            @Override
+            public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
+                if (response.isSuccessful() && response.body() != null) {
+                    for (com.lgu.attendancesystem.model.User user : response.body()) {
+                        dbHelper.insertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
+                    }
+                }
+                loadWorkerList();
+            }
+
+            @Override
+            public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                loadWorkerList();
+            }
         });
     }
 

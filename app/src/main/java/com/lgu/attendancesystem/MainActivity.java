@@ -48,7 +48,6 @@ public class MainActivity extends AppCompatActivity {
             btnLogin.setEnabled(false);
             btnLogin.setText("VERIFYING...");
 
-            // Check credentials using local DatabaseHelper (SQLite)
             Cursor cursor = dbHelper.authenticateUser(username, password);
             if (cursor != null && cursor.moveToFirst()) {
                 long userId = cursor.getLong(cursor.getColumnIndexOrThrow("user_id"));
@@ -58,23 +57,34 @@ public class MainActivity extends AppCompatActivity {
                 String barangayName = cursor.getString(cursor.getColumnIndexOrThrow("barangay_name"));
                 cursor.close();
 
-                // Save user session into SharedPreferences
-                prefs.edit()
-                        .putLong("user_id", userId)
-                        .putString("full_name", fullName)
-                        .putString("username", username)
-                        .putString("role", roleCode)
-                        .putLong("barangay_id", barangayId)
-                        .putString("barangay_name", barangayName != null ? barangayName : "")
-                        .apply();
-
-                Toast.makeText(MainActivity.this, "Welcome " + fullName + "!", Toast.LENGTH_SHORT).show();
-                redirectByRole(roleCode);
+                saveSessionAndRedirect(prefs, userId, fullName, username, roleCode, barangayId, barangayName);
             } else {
                 if (cursor != null) cursor.close();
-                btnLogin.setEnabled(true);
-                btnLogin.setText("Sign In →");
-                Toast.makeText(MainActivity.this, "Invalid username or password.", Toast.LENGTH_LONG).show();
+                // Query Supabase Cloud API
+                com.lgu.attendancesystem.network.ApiClient.getClient().getUserByUsername("eq." + username).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+                    @Override
+                    public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
+                        if (response.isSuccessful() && response.body() != null && !response.body().isEmpty()) {
+                            com.lgu.attendancesystem.model.User cloudUser = response.body().get(0);
+                            if (password.equals(cloudUser.getPasswordHash())) {
+                                dbHelper.insertUser(cloudUser.getFullName(), cloudUser.getRoleCode(), (int) cloudUser.getBarangayId(), cloudUser.getAge(), cloudUser.getAddress(), cloudUser.getProfilePhotoPath(), cloudUser.getUsername(), cloudUser.getPasswordHash());
+                                String bName = dbHelper.getBarangayNameById(cloudUser.getBarangayId());
+                                saveSessionAndRedirect(prefs, cloudUser.getUserId(), cloudUser.getFullName(), cloudUser.getUsername(), cloudUser.getRoleCode(), cloudUser.getBarangayId(), bName);
+                                return;
+                            }
+                        }
+                        btnLogin.setEnabled(true);
+                        btnLogin.setText("Sign In →");
+                        Toast.makeText(MainActivity.this, "Invalid username or password.", Toast.LENGTH_LONG).show();
+                    }
+
+                    @Override
+                    public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                        btnLogin.setEnabled(true);
+                        btnLogin.setText("Sign In →");
+                        Toast.makeText(MainActivity.this, "Invalid username or password.", Toast.LENGTH_LONG).show();
+                    }
+                });
             }
         });
 
@@ -85,6 +95,20 @@ public class MainActivity extends AppCompatActivity {
         tvForgotPassword.setOnClickListener(v -> {
             Toast.makeText(this, "Please contact the HRMO Admin to reset your password.", Toast.LENGTH_LONG).show();
         });
+    }
+
+    private void saveSessionAndRedirect(SharedPreferences prefs, long userId, String fullName, String username, String roleCode, long barangayId, String barangayName) {
+        prefs.edit()
+                .putLong("user_id", userId)
+                .putString("full_name", fullName)
+                .putString("username", username)
+                .putString("role", roleCode)
+                .putLong("barangay_id", barangayId)
+                .putString("barangay_name", barangayName != null ? barangayName : "")
+                .apply();
+
+        Toast.makeText(MainActivity.this, "Welcome " + fullName + "!", Toast.LENGTH_SHORT).show();
+        redirectByRole(roleCode);
     }
 
     private void redirectByRole(String roleCode) {

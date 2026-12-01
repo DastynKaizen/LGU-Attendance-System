@@ -1,16 +1,43 @@
 package com.lgu.attendancesystem.model;
 
+import com.google.gson.annotations.SerializedName;
+
 public class User {
+    @SerializedName("user_id")
     private long userId;
+
+    @SerializedName("full_name")
     private String fullName;
+
+    @SerializedName("employee_type")
     private String employeeType;
+
+    @SerializedName("role_code")
     private String roleCode;
+
+    @SerializedName("barangay_id")
     private long barangayId;
+
+    @SerializedName("age")
     private int age;
+
+    @SerializedName("address")
     private String address;
+
+    @SerializedName("profile_photo_path")
     private String profilePhotoPath;
+
+    @SerializedName("username")
     private String username;
+
+    @SerializedName("password_hash")
     private String passwordHash;
+
+    @SerializedName("is_active")
+    private int isActive = 1;
+
+    public User() {
+    }
 
     public User(long userId, String fullName, String employeeType, String roleCode,
                 long barangayId, int age, String address, String profilePhotoPath,
@@ -25,6 +52,7 @@ public class User {
         this.profilePhotoPath = profilePhotoPath;
         this.username = username;
         this.passwordHash = passwordHash;
+        this.isActive = 1;
     }
 
     public boolean canApproveLogs() {
