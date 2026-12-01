@@ -1,7 +1,7 @@
 package com.lgu.attendancesystem;
 
 import android.Manifest;
-import android.content.ContentValues;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -15,7 +15,6 @@ import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
-import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
@@ -24,18 +23,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 
 import com.lgu.attendancesystem.model.NotificationItem;
-import com.lgu.attendancesystem.network.ImgBBApi;
-import com.lgu.attendancesystem.network.ImgBBClient;
-import com.lgu.attendancesystem.network.ImgBBResponse;
 import com.squareup.picasso.Picasso;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
@@ -43,10 +37,6 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
 
 public class CfwActivity extends AppCompatActivity {
 
@@ -56,14 +46,10 @@ public class CfwActivity extends AppCompatActivity {
     private Location lastLocation = null;
 
     private LinearLayout layoutCfwContent;
-    private Button btnTabShifts, btnTabMemos;
+    private Button btnTabShifts, btnTabMemos, btnCheckIn;
 
     private static final int CAMERA_START_CODE = 201;
-    private static final int CAMERA_RESUBMIT_CODE = 203;
-    private static final String IMGBB_API_KEY = "91787bafe3834b57be4bebab9d403526";
-
     private String currentStatusFilter = "ALL";
-    private long selectedLogIdForResubmit = -1;
     private String workerFullName = "";
 
     @Override
@@ -81,7 +67,7 @@ public class CfwActivity extends AppCompatActivity {
         layoutCfwContent = findViewById(R.id.layoutCfwContent);
         btnTabShifts = findViewById(R.id.btnTabShifts);
         btnTabMemos = findViewById(R.id.btnTabMemos);
-        Button btnCheckIn = findViewById(R.id.btnCfwCheckIn);
+        btnCheckIn = findViewById(R.id.btnCfwCheckIn);
         Button btnLogout = findViewById(R.id.btnLogoutCfw);
 
         Button btnCfwPayroll = findViewById(R.id.btnCfwPayroll);
@@ -102,6 +88,7 @@ public class CfwActivity extends AppCompatActivity {
         }
 
         loadCleanTray();
+        updateShiftButtonState();
         checkAndShowNotifications("CFW Worker", badgeView, false);
 
         btnTabShifts.setOnClickListener(v -> {
@@ -115,6 +102,26 @@ public class CfwActivity extends AppCompatActivity {
         });
 
         btnCheckIn.setOnClickListener(v -> {
+            Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+            if (cursor != null && cursor.moveToFirst()) {
+                String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                cursor.close();
+
+                if (timeOut == null || timeOut.isEmpty()) {
+                    if (!"Approved".equalsIgnoreCase(approval)) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("🔒 HRMO Approval Required")
+                                .setMessage("Your initial Check-In shift is currently awaiting HRMO Admin approval. You cannot complete End Shift until HRMO Admin officially approves your start shift!")
+                                .setPositiveButton("OK", null)
+                                .show();
+                        return;
+                    }
+                }
+            } else {
+                if (cursor != null) cursor.close();
+            }
+
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
                 checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{
@@ -133,6 +140,33 @@ public class CfwActivity extends AppCompatActivity {
             startActivity(new Intent(CfwActivity.this, MainActivity.class));
             finish();
         });
+    }
+
+    private void updateShiftButtonState() {
+        if (btnCheckIn == null) return;
+        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+        if (cursor != null && cursor.moveToFirst()) {
+            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+
+            if (timeOut == null || timeOut.isEmpty()) {
+                if ("Approved".equalsIgnoreCase(approval)) {
+                    btnCheckIn.setText("End Shift / Complete Shift");
+                    btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#006C4C")));
+                } else {
+                    btnCheckIn.setText("End Shift (Awaiting HRMO Approval)");
+                    btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#F59E0B")));
+                }
+            } else {
+                btnCheckIn.setText("Check-In / Start Deployment");
+                btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+            }
+            cursor.close();
+        } else {
+            if (cursor != null) cursor.close();
+            btnCheckIn.setText("Check-In / Start Deployment");
+            btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+        }
     }
 
     private void fetchWorkerBarangay() {
@@ -203,7 +237,7 @@ public class CfwActivity extends AppCompatActivity {
 
             if (!shownPopup) {
                 shownPopup = true;
-                new android.app.AlertDialog.Builder(this)
+                new AlertDialog.Builder(this)
                         .setTitle("📢 New HRMO Announcement")
                         .setMessage("Title: " + title + "\n\n" + message)
                         .setPositiveButton("OK", null)
@@ -270,8 +304,8 @@ public class CfwActivity extends AppCompatActivity {
         boolean hasMatchingDocs = false;
 
         do {
-            long logId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
             String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
             String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
             String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
             String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
@@ -303,7 +337,8 @@ public class CfwActivity extends AppCompatActivity {
 
             TextView tv = new TextView(this);
             String info = "Deployment: " + (shiftType != null ? shiftType.replace("_", " ") : "CFW Deployment") +
-                    "\nTime: " + (timeIn != null ? timeIn : "N/A") +
+                    "\nStart: " + (timeIn != null ? timeIn : "N/A") +
+                    (timeOut != null && !timeOut.isEmpty() ? "\nEnd: " + timeOut : "") +
                     "\nSite: " + (gps != null ? gps : "N/A");
             tv.setText(info);
             tv.setTextSize(14);
@@ -397,6 +432,21 @@ public class CfwActivity extends AppCompatActivity {
         List<NotificationItem> items = new ArrayList<>();
         SharedPreferences prefs = getSharedPreferences("LGU_Notifications", MODE_PRIVATE);
 
+        Cursor attCursor = dbHelper.getAttendanceForUser(loggedInUserId);
+        if (attCursor != null && attCursor.moveToFirst()) {
+            String timeOut = attCursor.getString(attCursor.getColumnIndexOrThrow("time_out"));
+            String approval = attCursor.getString(attCursor.getColumnIndexOrThrow("hrmo_approval"));
+            long logId = attCursor.getLong(attCursor.getColumnIndexOrThrow("log_id"));
+            attCursor.close();
+
+            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                boolean read = prefs.getBoolean("read_shift_approved_" + logId, false);
+                items.add(new NotificationItem("shift_approved_" + logId, "Check-In Approved by HRMO", "Your Check-In shift has been officially APPROVED by HRMO Admin! You are now good to proceed with your End Shift.", "Action Ready", "SHIFT", read));
+            }
+        } else {
+            if (attCursor != null) attCursor.close();
+        }
+
         Cursor dtrCursor = dbHelper.getDtrForUser(loggedInUserId);
         if (dtrCursor != null) {
             while (dtrCursor.moveToNext()) {
@@ -450,20 +500,46 @@ public class CfwActivity extends AppCompatActivity {
                 Bitmap imageBitmap = (Bitmap) extras.get("data");
                 if (imageBitmap != null) {
                     try {
-                        File photoFile = new File(getCacheDir(), "cfw_start_" + System.currentTimeMillis() + ".jpg");
-                        FileOutputStream fos = new FileOutputStream(photoFile);
-                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-                        fos.close();
-
-                        String checkInLocation = captureFormattedLocation("📍 Check-In Site");
                         String now = getCurrentDateTime();
+                        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+                        boolean hasActiveApprovedShift = false;
+                        long activeLogId = -1;
 
-                        dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
-                        dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+                        if (cursor != null && cursor.moveToFirst()) {
+                            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                                hasActiveApprovedShift = true;
+                                activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+                            }
+                            cursor.close();
+                        } else {
+                            if (cursor != null) cursor.close();
+                        }
 
-                        Toast.makeText(this, "Deployment Started Successfully!", Toast.LENGTH_LONG).show();
+                        if (hasActiveApprovedShift && activeLogId != -1) {
+                            File photoFile = new File(getCacheDir(), "cfw_end_" + System.currentTimeMillis() + ".jpg");
+                            FileOutputStream fos = new FileOutputStream(photoFile);
+                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+
+                            dbHelper.updateAttendanceTimeOut(activeLogId, now, photoFile.getAbsolutePath());
+                            Toast.makeText(this, "🎉 Shift Ended & Completed Successfully!", Toast.LENGTH_LONG).show();
+                        } else {
+                            File photoFile = new File(getCacheDir(), "cfw_start_" + System.currentTimeMillis() + ".jpg");
+                            FileOutputStream fos = new FileOutputStream(photoFile);
+                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+
+                            String checkInLocation = captureFormattedLocation("📍 Check-In Site");
+                            dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
+                            dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+                            Toast.makeText(this, "Deployment Started! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
+                        }
+
                         setTabActive(btnTabShifts, btnTabMemos);
                         loadCleanTray();
+                        updateShiftButtonState();
                     } catch (Exception e) {
                         Log.e("CfwActivity", "Error processing camera result", e);
                     }

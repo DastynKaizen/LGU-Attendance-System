@@ -495,6 +495,19 @@ public class CoordinatorActivity extends AppCompatActivity {
             items.add(new NotificationItem("coord_dtr", "Pending DTR Endorsements", pendingDtrCount + " worker DTR records awaiting your Level 1 verification & endorsement!", "Action Required", "DTR", read));
         }
 
+        Cursor memoCursor = dbHelper.getMemosForUser(coordinatorBarangayName, role);
+        if (memoCursor != null) {
+            while (memoCursor.moveToNext()) {
+                long memoId = memoCursor.getLong(memoCursor.getColumnIndexOrThrow("memo_id"));
+                String title = memoCursor.getString(memoCursor.getColumnIndexOrThrow("title"));
+                String content = memoCursor.getString(memoCursor.getColumnIndexOrThrow("message"));
+                String date = memoCursor.getString(memoCursor.getColumnIndexOrThrow("event_datetime"));
+                boolean read = prefs.getBoolean("read_memo_" + memoId, false);
+                items.add(new NotificationItem("memo_" + memoId, title, content, date != null ? date : "Notice", "MEMO", read));
+            }
+            memoCursor.close();
+        }
+
         boolean unreadCount = false;
         for (NotificationItem item : items) {
             if (!item.isRead()) { unreadCount = true; break; }

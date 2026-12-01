@@ -1,6 +1,7 @@
 package com.lgu.attendancesystem;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -45,7 +46,7 @@ public class WatchmanActivity extends AppCompatActivity {
     private Location lastLocation = null;
 
     private LinearLayout layoutWatchmanContent;
-    private Button btnTabShifts, btnTabMemos;
+    private Button btnTabShifts, btnTabMemos, btnTimeIn;
 
     private static final int CAMERA_START_CODE = 101;
     private String currentStatusFilter = "ALL";
@@ -65,7 +66,7 @@ public class WatchmanActivity extends AppCompatActivity {
         layoutWatchmanContent = findViewById(R.id.layoutWatchmanContent);
         btnTabShifts = findViewById(R.id.btnTabShifts);
         btnTabMemos = findViewById(R.id.btnTabMemos);
-        Button btnTimeIn = findViewById(R.id.btnTimeIn);
+        btnTimeIn = findViewById(R.id.btnTimeIn);
         Button btnLogout = findViewById(R.id.btnLogoutWatchman);
 
         Button btnWatchmanPayroll = findViewById(R.id.btnWatchmanPayroll);
@@ -86,6 +87,7 @@ public class WatchmanActivity extends AppCompatActivity {
         }
 
         loadCleanTray();
+        updateShiftButtonState();
         checkAndShowNotifications("Watchman", badgeView, false);
 
         btnTabShifts.setOnClickListener(v -> {
@@ -99,6 +101,26 @@ public class WatchmanActivity extends AppCompatActivity {
         });
 
         btnTimeIn.setOnClickListener(v -> {
+            Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+            if (cursor != null && cursor.moveToFirst()) {
+                String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                cursor.close();
+
+                if (timeOut == null || timeOut.isEmpty()) {
+                    if (!"Approved".equalsIgnoreCase(approval)) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("🔒 HRMO Approval Required")
+                                .setMessage("Your initial Check-In shift is currently awaiting HRMO Admin approval. You cannot complete End Shift until HRMO Admin officially approves your start shift!")
+                                .setPositiveButton("OK", null)
+                                .show();
+                        return;
+                    }
+                }
+            } else {
+                if (cursor != null) cursor.close();
+            }
+
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
                 checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{
@@ -117,6 +139,33 @@ public class WatchmanActivity extends AppCompatActivity {
             startActivity(new Intent(WatchmanActivity.this, MainActivity.class));
             finish();
         });
+    }
+
+    private void updateShiftButtonState() {
+        if (btnTimeIn == null) return;
+        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+        if (cursor != null && cursor.moveToFirst()) {
+            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+
+            if (timeOut == null || timeOut.isEmpty()) {
+                if ("Approved".equalsIgnoreCase(approval)) {
+                    btnTimeIn.setText("End Shift / Complete Shift");
+                    btnTimeIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#006C4C")));
+                } else {
+                    btnTimeIn.setText("End Shift (Awaiting HRMO Approval)");
+                    btnTimeIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#F59E0B")));
+                }
+            } else {
+                btnTimeIn.setText("Time In / Start Shift");
+                btnTimeIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+            }
+            cursor.close();
+        } else {
+            if (cursor != null) cursor.close();
+            btnTimeIn.setText("Time In / Start Shift");
+            btnTimeIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+        }
     }
 
     private void fetchWorkerBarangay() {
@@ -187,7 +236,7 @@ public class WatchmanActivity extends AppCompatActivity {
 
             if (!shownPopup) {
                 shownPopup = true;
-                new android.app.AlertDialog.Builder(this)
+                new AlertDialog.Builder(this)
                         .setTitle("📢 New HRMO Announcement")
                         .setMessage("Title: " + title + "\n\n" + message)
                         .setPositiveButton("OK", null)
@@ -255,6 +304,7 @@ public class WatchmanActivity extends AppCompatActivity {
 
         do {
             String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
             String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
             String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
             String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
@@ -286,7 +336,8 @@ public class WatchmanActivity extends AppCompatActivity {
 
             TextView tv = new TextView(this);
             String info = "Shift: " + (shiftType != null ? shiftType.replace("_", " ") : "Watchman Duty") +
-                    "\nTime: " + (timeIn != null ? timeIn : "N/A") +
+                    "\nStart: " + (timeIn != null ? timeIn : "N/A") +
+                    (timeOut != null && !timeOut.isEmpty() ? "\nEnd: " + timeOut : "") +
                     "\nSite: " + (gps != null ? gps : "N/A");
             tv.setText(info);
             tv.setTextSize(14);
@@ -380,6 +431,21 @@ public class WatchmanActivity extends AppCompatActivity {
         List<NotificationItem> items = new ArrayList<>();
         SharedPreferences prefs = getSharedPreferences("LGU_Notifications", MODE_PRIVATE);
 
+        Cursor attCursor = dbHelper.getAttendanceForUser(loggedInUserId);
+        if (attCursor != null && attCursor.moveToFirst()) {
+            String timeOut = attCursor.getString(attCursor.getColumnIndexOrThrow("time_out"));
+            String approval = attCursor.getString(attCursor.getColumnIndexOrThrow("hrmo_approval"));
+            long logId = attCursor.getLong(attCursor.getColumnIndexOrThrow("log_id"));
+            attCursor.close();
+
+            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                boolean read = prefs.getBoolean("read_shift_approved_" + logId, false);
+                items.add(new NotificationItem("shift_approved_" + logId, "Check-In Approved by HRMO", "Your Check-In shift has been officially APPROVED by HRMO Admin! You are now good to proceed with your End Shift.", "Action Ready", "SHIFT", read));
+            }
+        } else {
+            if (attCursor != null) attCursor.close();
+        }
+
         Cursor dtrCursor = dbHelper.getDtrForUser(loggedInUserId);
         if (dtrCursor != null) {
             while (dtrCursor.moveToNext()) {
@@ -433,20 +499,46 @@ public class WatchmanActivity extends AppCompatActivity {
                 Bitmap imageBitmap = (Bitmap) extras.get("data");
                 if (imageBitmap != null) {
                     try {
-                        File photoFile = new File(getCacheDir(), "watchman_start_" + System.currentTimeMillis() + ".jpg");
-                        FileOutputStream fos = new FileOutputStream(photoFile);
-                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-                        fos.close();
-
-                        String checkInLocation = captureFormattedLocation("📍 Shift Site");
                         String now = getCurrentDateTime();
+                        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+                        boolean hasActiveApprovedShift = false;
+                        long activeLogId = -1;
 
-                        dbHelper.insertAttendance(loggedInUserId, now, null, "Watchman_Duty", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
-                        dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+                        if (cursor != null && cursor.moveToFirst()) {
+                            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                                hasActiveApprovedShift = true;
+                                activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+                            }
+                            cursor.close();
+                        } else {
+                            if (cursor != null) cursor.close();
+                        }
 
-                        Toast.makeText(this, "Shift Logged Successfully!", Toast.LENGTH_LONG).show();
+                        if (hasActiveApprovedShift && activeLogId != -1) {
+                            File photoFile = new File(getCacheDir(), "watchman_end_" + System.currentTimeMillis() + ".jpg");
+                            FileOutputStream fos = new FileOutputStream(photoFile);
+                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+
+                            dbHelper.updateAttendanceTimeOut(activeLogId, now, photoFile.getAbsolutePath());
+                            Toast.makeText(this, "🎉 Shift Ended & Completed Successfully!", Toast.LENGTH_LONG).show();
+                        } else {
+                            File photoFile = new File(getCacheDir(), "watchman_start_" + System.currentTimeMillis() + ".jpg");
+                            FileOutputStream fos = new FileOutputStream(photoFile);
+                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+
+                            String checkInLocation = captureFormattedLocation("📍 Shift Site");
+                            dbHelper.insertAttendance(loggedInUserId, now, null, "Watchman_Duty", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
+                            dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+                            Toast.makeText(this, "Shift Logged Successfully! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
+                        }
+
                         setTabActive(btnTabShifts, btnTabMemos);
                         loadCleanTray();
+                        updateShiftButtonState();
                     } catch (Exception e) {
                         Log.e("WatchmanActivity", "Error processing camera result", e);
                     }
