@@ -14,6 +14,7 @@ import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -26,6 +27,7 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
+import androidx.core.content.FileProvider;
 
 import com.lgu.attendancesystem.model.NotificationItem;
 import com.squareup.picasso.Picasso;
@@ -53,6 +55,9 @@ public class WatchmanActivity extends AppCompatActivity {
     private String currentStatusFilter = "ALL";
     private long selectedLogIdForResubmit = -1;
     private String workerFullName = "";
+
+    private Uri currentCameraPhotoUri;
+    private File currentCameraPhotoFile;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -131,8 +136,7 @@ public class WatchmanActivity extends AppCompatActivity {
                         Manifest.permission.ACCESS_COARSE_LOCATION
                 }, CAMERA_START_CODE);
             } else {
-                Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
-                startActivityForResult(cameraIntent, CAMERA_START_CODE);
+                launchHighResCamera(CAMERA_START_CODE);
             }
         });
 
@@ -141,6 +145,22 @@ public class WatchmanActivity extends AppCompatActivity {
             startActivity(new Intent(WatchmanActivity.this, MainActivity.class));
             finish();
         });
+    }
+
+    private void launchHighResCamera(int requestCode) {
+        try {
+            currentCameraPhotoFile = new File(getCacheDir(), "watchman_highres_" + System.currentTimeMillis() + ".jpg");
+            currentCameraPhotoUri = FileProvider.getUriForFile(this, "com.lgu.attendancesystem.fileprovider", currentCameraPhotoFile);
+
+            Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            cameraIntent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, currentCameraPhotoUri);
+            cameraIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(cameraIntent, requestCode);
+        } catch (Exception e) {
+            Log.e("WatchmanActivity", "Error launching high res camera", e);
+            Intent fallback = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            startActivityForResult(fallback, requestCode);
+        }
     }
 
     private void updateShiftButtonState() {
@@ -408,8 +428,7 @@ public class WatchmanActivity extends AppCompatActivity {
                     if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_RESUBMIT_CODE);
                     } else {
-                        Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
-                        startActivityForResult(cameraIntent, CAMERA_RESUBMIT_CODE);
+                        launchHighResCamera(CAMERA_RESUBMIT_CODE);
                     }
                 });
 
@@ -554,96 +573,103 @@ public class WatchmanActivity extends AppCompatActivity {
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == CAMERA_RESUBMIT_CODE && resultCode == RESULT_OK && data != null) {
-            Bundle extras = data.getExtras();
-            if (extras != null && selectedLogIdForResubmit != -1) {
-                Bitmap imageBitmap = (Bitmap) extras.get("data");
-                if (imageBitmap != null) {
-                    try {
+        File capturedFile = (currentCameraPhotoFile != null && currentCameraPhotoFile.exists() && currentCameraPhotoFile.length() > 0) ? currentCameraPhotoFile : null;
+
+        if (requestCode == CAMERA_RESUBMIT_CODE && resultCode == RESULT_OK) {
+            try {
+                String photoPath = "";
+                if (capturedFile != null) {
+                    photoPath = capturedFile.getAbsolutePath();
+                } else if (data != null && data.getExtras() != null) {
+                    Bitmap imageBitmap = (Bitmap) data.getExtras().get("data");
+                    if (imageBitmap != null) {
                         File photoFile = new File(getCacheDir(), "resubmit_" + System.currentTimeMillis() + ".jpg");
                         FileOutputStream fos = new FileOutputStream(photoFile);
-                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 95, fos);
                         fos.close();
-
-                        String now = getCurrentDateTime();
-                        dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, photoFile.getAbsolutePath(), now);
-                        Toast.makeText(this, "📸 Photo Resubmitted! Sent back to Coordinator & HRMO Admin for approval.", Toast.LENGTH_LONG).show();
-                        selectedLogIdForResubmit = -1;
-                        loadCleanTray();
-                        updateShiftButtonState();
-                    } catch (Exception e) {
-                        Log.e("WatchmanActivity", "Error resubmitting photo", e);
+                        photoPath = photoFile.getAbsolutePath();
                     }
                 }
+
+                if (!photoPath.isEmpty() && selectedLogIdForResubmit != -1) {
+                    String now = getCurrentDateTime();
+                    dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, photoPath, now);
+                    Toast.makeText(this, "📸 High-Res Photo Resubmitted! Sent back to Coordinator & HRMO Admin for approval.", Toast.LENGTH_LONG).show();
+                    selectedLogIdForResubmit = -1;
+                    loadCleanTray();
+                    updateShiftButtonState();
+                }
+            } catch (Exception e) {
+                Log.e("WatchmanActivity", "Error resubmitting photo", e);
             }
         }
 
-        if (requestCode == CAMERA_START_CODE && resultCode == RESULT_OK && data != null) {
-            Bundle extras = data.getExtras();
-            if (extras != null) {
-                Bitmap imageBitmap = (Bitmap) extras.get("data");
-                if (imageBitmap != null) {
-                    try {
-                        String now = getCurrentDateTime();
-                        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
-                        boolean hasActiveApprovedShift = false;
-                        long activeLogId = -1;
-
-                        if (cursor != null && cursor.moveToFirst()) {
-                            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
-                            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
-                            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
-                                hasActiveApprovedShift = true;
-                                activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
-                            }
-                            cursor.close();
-                        } else {
-                            if (cursor != null) cursor.close();
-                        }
-
-                        if (hasActiveApprovedShift && activeLogId != -1) {
-                            File photoFile = new File(getCacheDir(), "watchman_end_" + System.currentTimeMillis() + ".jpg");
-                            FileOutputStream fos = new FileOutputStream(photoFile);
-                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-                            fos.close();
-
-                            dbHelper.updateAttendanceTimeOut(activeLogId, now, photoFile.getAbsolutePath());
-
-                            // SYNC END SHIFT TO SUPABASE CLOUD
-                            com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "WATCHMAN", workerBarangayName, now, captureFormattedLocation("📍 End Shift Site"), photoFile.getAbsolutePath(), "TIME_OUT", "Pending Coordinator");
-                            com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
-                                @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
-                                @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
-                            });
-
-                            Toast.makeText(this, "🎉 End Shift Submitted! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
-                        } else {
-                            File photoFile = new File(getCacheDir(), "watchman_start_" + System.currentTimeMillis() + ".jpg");
-                            FileOutputStream fos = new FileOutputStream(photoFile);
-                            imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-                            fos.close();
-
-                            String checkInLocation = captureFormattedLocation("📍 Shift Site");
-                            dbHelper.insertAttendance(loggedInUserId, now, null, "Watchman_Duty", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
-                            dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
-
-                            // SYNC START SHIFT TO SUPABASE CLOUD
-                            com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "WATCHMAN", workerBarangayName, now, checkInLocation, photoFile.getAbsolutePath(), "TIME_IN", "Pending Coordinator");
-                            com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
-                                @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
-                                @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
-                            });
-
-                            Toast.makeText(this, "Shift Logged Successfully! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
-                        }
-
-                        setTabActive(btnTabShifts, btnTabMemos);
-                        loadCleanTray();
-                        updateShiftButtonState();
-                    } catch (Exception e) {
-                        Log.e("WatchmanActivity", "Error processing camera result", e);
+        if (requestCode == CAMERA_START_CODE && resultCode == RESULT_OK) {
+            try {
+                String photoPath = "";
+                if (capturedFile != null) {
+                    photoPath = capturedFile.getAbsolutePath();
+                } else if (data != null && data.getExtras() != null) {
+                    Bitmap imageBitmap = (Bitmap) data.getExtras().get("data");
+                    if (imageBitmap != null) {
+                        File photoFile = new File(getCacheDir(), "watchman_" + System.currentTimeMillis() + ".jpg");
+                        FileOutputStream fos = new FileOutputStream(photoFile);
+                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 95, fos);
+                        fos.close();
+                        photoPath = photoFile.getAbsolutePath();
                     }
                 }
+
+                if (!photoPath.isEmpty()) {
+                    String now = getCurrentDateTime();
+                    Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+                    boolean hasActiveApprovedShift = false;
+                    long activeLogId = -1;
+
+                    if (cursor != null && cursor.moveToFirst()) {
+                        String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                        String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                        if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                            hasActiveApprovedShift = true;
+                            activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+                        }
+                        cursor.close();
+                    } else {
+                        if (cursor != null) cursor.close();
+                    }
+
+                    if (hasActiveApprovedShift && activeLogId != -1) {
+                        dbHelper.updateAttendanceTimeOut(activeLogId, now, photoPath);
+
+                        // SYNC END SHIFT TO SUPABASE CLOUD
+                        com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "WATCHMAN", workerBarangayName, now, captureFormattedLocation("📍 End Shift Site"), photoPath, "TIME_OUT", "Pending Coordinator");
+                        com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                            @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
+                            @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                        });
+
+                        Toast.makeText(this, "🎉 End Shift Submitted! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
+                    } else {
+                        String checkInLocation = captureFormattedLocation("📍 Shift Site");
+                        dbHelper.insertAttendance(loggedInUserId, now, null, "Watchman_Duty", checkInLocation, photoPath, "Pending Coordinator");
+                        dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+
+                        // SYNC START SHIFT TO SUPABASE CLOUD
+                        com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "WATCHMAN", workerBarangayName, now, checkInLocation, photoPath, "TIME_IN", "Pending Coordinator");
+                        com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                            @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
+                            @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                        });
+
+                        Toast.makeText(this, "Shift Logged Successfully! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
+                    }
+
+                    setTabActive(btnTabShifts, btnTabMemos);
+                    loadCleanTray();
+                    updateShiftButtonState();
+                }
+            } catch (Exception e) {
+                Log.e("WatchmanActivity", "Error processing camera result", e);
             }
         }
     }
