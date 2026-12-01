@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Brand Palette -->
+    <color name="primary">#1B5E20</color>
+    <color name="primary_dark">#003300</color>
+    <color name="primary_light">#E8F5E9</color>
+    <color name="secondary">#1565C0</color>
+    <color name="secondary_light">#E3F2FD</color>
+    <color name="accent_orange">#F57C00</color>
+    <color name="accent_red">#D32F2F</color>
+
+    <!-- Surface & Background -->
+    <color name="app_background">#F8F9FA</color>
+    <color name="card_surface">#FFFFFF</color>
+    <color name="input_background">#F1F3F4</color>
+    <color name="input_stroke">#DADCE0</color>
+
+    <!-- Text Colors -->
+    <color name="text_primary">#202124</color>
+    <color name="text_secondary">#5F6368</color>
+    <color name="text_hint">#9AA0A6</color>
+
+    <!-- LGU Legacy Theme Mapping -->
+    <color name="theme_green">#1B5E20</color>
+    <color name="theme_red">#D32F2F</color>
+    <color name="theme_white">#FFFFFF</color>
+    <color name="theme_background">#F8F9FA</color>
+</resources>

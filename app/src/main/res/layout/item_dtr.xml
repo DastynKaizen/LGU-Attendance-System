@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="16dp"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="2dp"
+    app:cardBackgroundColor="#FFFFFF"
+    app:strokeWidth="1dp"
+    app:strokeColor="#E1E3E0">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/tvWorkerName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Worker Name"
+            android:textSize="18sp"
+            android:fontFamily="sans-serif-black"
+            android:textColor="#1A1C19"/>
+
+        <TextView
+            android:id="@+id/tvPeriod"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Period: YYYY-MM-DD to YYYY-MM-DD"
+            android:layout_marginTop="4dp"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="14sp"
+            android:textColor="#737974"/>
+
+        <TextView
+            android:id="@+id/tvTotalHours"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Total Hours: 0.0"
+            android:layout_marginTop="8dp"
+            android:fontFamily="sans-serif-bold"
+            android:textSize="16sp"
+            android:textColor="#006C4C"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnEndorse"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:text="Verify and Endorse to HRMO"
+            android:layout_marginTop="16dp"
+            app:backgroundTint="#FFB300"
+            android:textColor="#1A1C19"
+            android:fontFamily="sans-serif-bold"
+            app:cornerRadius="12dp"
+            android:textAllCaps="false"/>
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

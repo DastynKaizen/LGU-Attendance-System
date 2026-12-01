@@ -1,0 +1,457 @@
+package com.lgu.attendancesystem;
+
+import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.View;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+
+import com.lgu.attendancesystem.model.NotificationItem;
+import com.squareup.picasso.Picasso;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class WatchmanActivity extends AppCompatActivity {
+
+    private DatabaseHelper dbHelper;
+    private int loggedInUserId;
+    private String workerBarangayName = "";
+    private Location lastLocation = null;
+
+    private LinearLayout layoutWatchmanContent;
+    private Button btnTabShifts, btnTabMemos;
+
+    private static final int CAMERA_START_CODE = 101;
+    private String currentStatusFilter = "ALL";
+    private String workerFullName = "";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_watchman);
+
+        dbHelper = DatabaseHelper.getInstance(this);
+        SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
+        loggedInUserId = (int) sharedPreferences.getLong("user_id", -1);
+        workerFullName = sharedPreferences.getString("full_name", "Watchman");
+        workerBarangayName = sharedPreferences.getString("barangay_name", "");
+
+        layoutWatchmanContent = findViewById(R.id.layoutWatchmanContent);
+        btnTabShifts = findViewById(R.id.btnTabShifts);
+        btnTabMemos = findViewById(R.id.btnTabMemos);
+        Button btnTimeIn = findViewById(R.id.btnTimeIn);
+        Button btnLogout = findViewById(R.id.btnLogoutWatchman);
+
+        Button btnWatchmanPayroll = findViewById(R.id.btnWatchmanPayroll);
+        if (btnWatchmanPayroll != null) {
+            btnWatchmanPayroll.setOnClickListener(v -> {
+                Intent intent = new Intent(WatchmanActivity.this, WorkerPayrollActivity.class);
+                startActivity(intent);
+            });
+        }
+
+        fetchWorkerBarangay();
+        fetchLastKnownLocation();
+
+        View btnBell = findViewById(R.id.btnNotificationBellWatchman);
+        View badgeView = findViewById(R.id.badgeNotificationWatchman);
+        if (btnBell != null) {
+            btnBell.setOnClickListener(v -> checkAndShowNotifications("Watchman", badgeView, true));
+        }
+
+        loadCleanTray();
+        checkAndShowNotifications("Watchman", badgeView, false);
+
+        btnTabShifts.setOnClickListener(v -> {
+            setTabActive(btnTabShifts, btnTabMemos);
+            loadCleanTray();
+        });
+
+        btnTabMemos.setOnClickListener(v -> {
+            setTabActive(btnTabMemos, btnTabShifts);
+            loadMemos();
+        });
+
+        btnTimeIn.setOnClickListener(v -> {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{
+                        Manifest.permission.CAMERA,
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                }, CAMERA_START_CODE);
+            } else {
+                Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                startActivityForResult(cameraIntent, CAMERA_START_CODE);
+            }
+        });
+
+        btnLogout.setOnClickListener(v -> {
+            sharedPreferences.edit().clear().apply();
+            startActivity(new Intent(WatchmanActivity.this, MainActivity.class));
+            finish();
+        });
+    }
+
+    private void fetchWorkerBarangay() {
+        SQLiteDatabase db = dbHelper.getReadableDatabase();
+        Cursor cursor = db.rawQuery("SELECT u.full_name, b.barangay_name FROM USERS u LEFT JOIN BARANGAYS b ON u.barangay_id = b.barangay_id WHERE u.user_id = ?", new String[]{String.valueOf(loggedInUserId)});
+        if (cursor.moveToFirst()) {
+            workerFullName = cursor.getString(0);
+            workerBarangayName = cursor.getString(1) != null ? cursor.getString(1) : "";
+        }
+        cursor.close();
+    }
+
+    private void setTabActive(Button active, Button inactive) {
+        inactive.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        inactive.setTextColor(Color.parseColor("#4B5563"));
+        active.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+        active.setTextColor(Color.WHITE);
+    }
+
+    private void loadMemos() {
+        layoutWatchmanContent.removeAllViews();
+        Cursor cursor = dbHelper.getMemosForUser(workerBarangayName, "WATCHMAN");
+        if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor != null) cursor.close();
+            TextView empty = new TextView(this);
+            empty.setText("No announcements from HRMO.");
+            empty.setPadding(0, 16, 0, 0);
+            layoutWatchmanContent.addView(empty);
+            return;
+        }
+
+        boolean shownPopup = false;
+        do {
+            String title = cursor.getString(cursor.getColumnIndexOrThrow("title"));
+            String message = cursor.getString(cursor.getColumnIndexOrThrow("message"));
+            String eventDate = cursor.getString(cursor.getColumnIndexOrThrow("event_datetime"));
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(32, 40, 32, 40);
+
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.WHITE);
+            cardBg.setCornerRadius(48f);
+            cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
+            card.setBackground(cardBg);
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.setMargins(16, 16, 16, 32);
+            card.setLayoutParams(params);
+
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(title);
+            tvTitle.setTextSize(16);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setTextColor(Color.parseColor("#111827"));
+            card.addView(tvTitle);
+
+            TextView tvMsg = new TextView(this);
+            String fullMsg = (message != null ? message : "") + (eventDate != null ? "\n\nEvent Date: " + eventDate : "");
+            tvMsg.setText(fullMsg);
+            tvMsg.setTextSize(14);
+            tvMsg.setPadding(0, 16, 0, 0);
+            tvMsg.setTextColor(Color.parseColor("#4B5563"));
+            card.addView(tvMsg);
+
+            layoutWatchmanContent.addView(card);
+
+            if (!shownPopup) {
+                shownPopup = true;
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("📢 New HRMO Announcement")
+                        .setMessage("Title: " + title + "\n\n" + message)
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+        } while (cursor.moveToNext());
+        cursor.close();
+    }
+
+    private Button createFilterButton(String text, boolean isActive) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setTextSize(12f);
+        btn.setAllCaps(false);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(30f);
+        if (isActive) {
+            bg.setColor(Color.parseColor("#0093E9"));
+            btn.setTextColor(Color.WHITE);
+        } else {
+            bg.setColor(Color.WHITE);
+            bg.setStroke(2, Color.parseColor("#D1D5DB"));
+            btn.setTextColor(Color.parseColor("#4B5563"));
+        }
+        btn.setBackground(bg);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 96, 1f);
+        lp.setMargins(6, 0, 6, 16);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    private void loadCleanTray() {
+        layoutWatchmanContent.removeAllViews();
+
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(0, 0, 0, 8);
+
+        Button btnFilterAll = createFilterButton("All Logs", "ALL".equalsIgnoreCase(currentStatusFilter));
+        Button btnFilterApproved = createFilterButton("Approved", "APPROVED".equalsIgnoreCase(currentStatusFilter));
+        Button btnFilterRejected = createFilterButton("Rejected", "REJECTED".equalsIgnoreCase(currentStatusFilter));
+
+        btnFilterAll.setOnClickListener(v -> { currentStatusFilter = "ALL"; loadCleanTray(); });
+        btnFilterApproved.setOnClickListener(v -> { currentStatusFilter = "APPROVED"; loadCleanTray(); });
+        btnFilterRejected.setOnClickListener(v -> { currentStatusFilter = "REJECTED"; loadCleanTray(); });
+
+        filterRow.addView(btnFilterAll);
+        filterRow.addView(btnFilterApproved);
+        filterRow.addView(btnFilterRejected);
+        layoutWatchmanContent.addView(filterRow);
+
+        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+        if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor != null) cursor.close();
+            TextView empty = new TextView(this);
+            empty.setText("No watchman shift records found.");
+            empty.setPadding(0, 16, 0, 0);
+            layoutWatchmanContent.addView(empty);
+            return;
+        }
+
+        boolean hasMatchingDocs = false;
+
+        do {
+            String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+            String shiftType = cursor.getString(cursor.getColumnIndexOrThrow("shift_type"));
+            String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
+            String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
+            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+            if (approval == null) approval = "Pending Coordinator";
+
+            if ("APPROVED".equalsIgnoreCase(currentStatusFilter) && !"Approved".equalsIgnoreCase(approval)) {
+                continue;
+            }
+            if ("REJECTED".equalsIgnoreCase(currentStatusFilter) && !"Rejected".equalsIgnoreCase(approval)) {
+                continue;
+            }
+
+            hasMatchingDocs = true;
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(32, 40, 32, 40);
+
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.WHITE);
+            cardBg.setCornerRadius(48f);
+            cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
+            card.setBackground(cardBg);
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.setMargins(16, 16, 16, 32);
+            card.setLayoutParams(params);
+
+            TextView tv = new TextView(this);
+            String info = "Shift: " + (shiftType != null ? shiftType.replace("_", " ") : "Watchman Duty") +
+                    "\nTime: " + (timeIn != null ? timeIn : "N/A") +
+                    "\nSite: " + (gps != null ? gps : "N/A");
+            tv.setText(info);
+            tv.setTextSize(14);
+            tv.setTextColor(Color.parseColor("#111827"));
+            tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            tv.setLineSpacing(4f, 1.2f);
+            card.addView(tv);
+
+            TextView txtStatus = new TextView(this);
+            String statusStr = "Status: " + approval.toUpperCase();
+            txtStatus.setText(statusStr);
+            txtStatus.setTextSize(12);
+            txtStatus.setTypeface(null, android.graphics.Typeface.BOLD);
+            txtStatus.setPadding(0, 16, 0, 0);
+
+            if ("Approved".equalsIgnoreCase(approval)) {
+                txtStatus.setTextColor(Color.parseColor("#0093E9"));
+            } else if (approval.contains("Pending") || approval.contains("Endorsed")) {
+                txtStatus.setTextColor(Color.parseColor("#F59E0B"));
+            } else {
+                txtStatus.setTextColor(Color.parseColor("#EF4444"));
+            }
+
+            txtStatus.setGravity(android.view.Gravity.END);
+            card.addView(txtStatus);
+
+            if (photoPath != null && !photoPath.isEmpty()) {
+                ImageView img = new ImageView(this);
+                LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(-1, 400);
+                imgLp.setMargins(0, 24, 0, 0);
+                img.setLayoutParams(imgLp);
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+                if (photoPath.startsWith("http")) {
+                    Picasso.get().load(photoPath).placeholder(R.drawable.ic_launcher_background).into(img);
+                } else {
+                    File file = new File(photoPath);
+                    if (file.exists()) {
+                        Picasso.get().load(file).into(img);
+                    }
+                }
+                card.addView(img);
+            }
+
+            layoutWatchmanContent.addView(card);
+        } while (cursor.moveToNext());
+
+        cursor.close();
+
+        if (!hasMatchingDocs) {
+            TextView empty = new TextView(this);
+            empty.setText("No " + currentStatusFilter.toLowerCase() + " records found.");
+            empty.setPadding(0, 16, 0, 0);
+            layoutWatchmanContent.addView(empty);
+        }
+    }
+
+    private void fetchLastKnownLocation() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            LocationManager locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (locationManager != null) {
+                lastLocation = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (lastLocation == null) {
+                    lastLocation = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                }
+            }
+        }
+    }
+
+    private String captureFormattedLocation(String defaultPrefix) {
+        if (lastLocation != null) {
+            try {
+                Geocoder geocoder = new Geocoder(this, Locale.getDefault());
+                List<Address> addresses = geocoder.getFromLocation(lastLocation.getLatitude(), lastLocation.getLongitude(), 1);
+                if (addresses != null && !addresses.isEmpty()) {
+                    Address addr = addresses.get(0);
+                    return addr.getLocality() + ", " + addr.getAdminArea();
+                }
+            } catch (Exception ignored) {}
+            return String.format(Locale.getDefault(), "%.4f° N, %.4f° E", lastLocation.getLatitude(), lastLocation.getLongitude());
+        }
+        return workerBarangayName + ", Valencia City";
+    }
+
+    private String getCurrentDateTime() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+        return sdf.format(new Date());
+    }
+
+    private void checkAndShowNotifications(String role, View badgeView, boolean openSheetOnClick) {
+        List<NotificationItem> items = new ArrayList<>();
+        SharedPreferences prefs = getSharedPreferences("LGU_Notifications", MODE_PRIVATE);
+
+        Cursor dtrCursor = dbHelper.getDtrForUser(loggedInUserId);
+        if (dtrCursor != null) {
+            while (dtrCursor.moveToNext()) {
+                String status = dtrCursor.getString(dtrCursor.getColumnIndexOrThrow("status"));
+                if ("APPROVED".equalsIgnoreCase(status) || "APPROVED_PAYROLL".equalsIgnoreCase(status)) {
+                    boolean read = prefs.getBoolean("read_payslip_" + loggedInUserId, false);
+                    items.add(new NotificationItem("payslip_" + loggedInUserId, "New Approved Payslip", "Your LGU payslip has been approved by HRMO and is ready to view!", "Recent", "PAYSLIP", read));
+                    break;
+                }
+            }
+            dtrCursor.close();
+        }
+
+        Cursor memoCursor = dbHelper.getMemosForUser(workerBarangayName, role);
+        if (memoCursor != null) {
+            while (memoCursor.moveToNext()) {
+                long memoId = memoCursor.getLong(memoCursor.getColumnIndexOrThrow("memo_id"));
+                String title = memoCursor.getString(memoCursor.getColumnIndexOrThrow("title"));
+                String content = memoCursor.getString(memoCursor.getColumnIndexOrThrow("message"));
+                String date = memoCursor.getString(memoCursor.getColumnIndexOrThrow("event_datetime"));
+                boolean read = prefs.getBoolean("read_memo_" + memoId, false);
+                items.add(new NotificationItem("memo_" + memoId, title, content, date != null ? date : "Notice", "MEMO", read));
+            }
+            memoCursor.close();
+        }
+
+        boolean unreadCount = false;
+        for (NotificationItem item : items) {
+            if (!item.isRead()) { unreadCount = true; break; }
+        }
+        if (badgeView != null) {
+            badgeView.setVisibility(unreadCount ? View.VISIBLE : View.GONE);
+        }
+
+        if (openSheetOnClick) {
+            NotificationHelper.showNotificationSheet(this, role, items, item -> {
+                prefs.edit().putBoolean("read_" + item.getId(), true).apply();
+                checkAndShowNotifications(role, badgeView, false);
+            });
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == CAMERA_START_CODE && resultCode == RESULT_OK && data != null) {
+            Bundle extras = data.getExtras();
+            if (extras != null) {
+                Bitmap imageBitmap = (Bitmap) extras.get("data");
+                if (imageBitmap != null) {
+                    try {
+                        File photoFile = new File(getCacheDir(), "watchman_start_" + System.currentTimeMillis() + ".jpg");
+                        FileOutputStream fos = new FileOutputStream(photoFile);
+                        imageBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                        fos.close();
+
+                        String checkInLocation = captureFormattedLocation("📍 Shift Site");
+                        String now = getCurrentDateTime();
+
+                        dbHelper.insertAttendance(loggedInUserId, now, null, "Watchman_Duty", checkInLocation, photoFile.getAbsolutePath(), "Pending Coordinator");
+                        dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
+
+                        Toast.makeText(this, "Shift Logged Successfully!", Toast.LENGTH_LONG).show();
+                        setTabActive(btnTabShifts, btnTabMemos);
+                        loadCleanTray();
+                    } catch (Exception e) {
+                        Log.e("WatchmanActivity", "Error processing camera result", e);
+                    }
+                }
+            }
+        }
+    }
+}
