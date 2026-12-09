@@ -57,11 +57,11 @@ public class User {
         this.employeeType = employeeType;
         this.roleCode = roleCode;
         this.barangayId = barangayId;
-        this.birthday = birthday;
-        this.age = age;
+        setBirthday(birthday);
+        this.age = age > 0 ? age : (this.birthday != null ? com.lgu.attendancesystem.DatabaseHelper.calculateAge(this.birthday) : 0);
         this.contactNumber = contactNumber;
         this.address = address;
-        this.civilStatus = civilStatus;
+        this.civilStatus = civilStatus != null && !civilStatus.isEmpty() ? civilStatus : "Single";
         this.profilePhotoPath = profilePhotoPath;
         this.username = username;
         this.passwordHash = passwordHash;
@@ -72,32 +72,19 @@ public class User {
                 long barangayId, String birthday, int age, String contactNumber,
                 String address, String civilStatus, String profilePhotoPath,
                 String username, String passwordHash) {
-        this.userId = null;
-        this.fullName = fullName;
-        this.employeeType = employeeType;
-        this.roleCode = roleCode;
-        this.barangayId = barangayId;
-        this.birthday = birthday;
-        this.age = age;
-        this.contactNumber = contactNumber;
-        this.address = address;
-        this.civilStatus = civilStatus;
-        this.profilePhotoPath = profilePhotoPath;
-        this.username = username;
-        this.passwordHash = passwordHash;
-        this.isActive = 1;
+        this(null, fullName, employeeType, roleCode, barangayId, birthday, age, contactNumber, address, civilStatus, profilePhotoPath, username, passwordHash);
     }
 
     public User(Long userId, String fullName, String employeeType, String roleCode,
                 long barangayId, int age, String address, String profilePhotoPath,
                 String username, String passwordHash) {
-        this(userId, fullName, employeeType, roleCode, barangayId, "N/A", age, "N/A", address, "Single", profilePhotoPath, username, passwordHash);
+        this(userId, fullName, employeeType, roleCode, barangayId, null, age, "N/A", address, "Single", profilePhotoPath, username, passwordHash);
     }
 
     public User(String fullName, String employeeType, String roleCode,
                 long barangayId, int age, String address, String profilePhotoPath,
                 String username, String passwordHash) {
-        this(fullName, employeeType, roleCode, barangayId, "N/A", age, "N/A", address, "Single", profilePhotoPath, username, passwordHash);
+        this(null, fullName, employeeType, roleCode, barangayId, null, age, "N/A", address, "Single", profilePhotoPath, username, passwordHash);
     }
 
     public boolean canApproveLogs() {
@@ -109,6 +96,7 @@ public class User {
     }
 
     public long getUserId() { return userId != null ? userId : -1; }
+    public Long getUserIdObject() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
     public String getFullName() { return fullName; }
     public void setFullName(String fullName) { this.fullName = fullName; }
@@ -118,13 +106,22 @@ public class User {
     public void setRoleCode(String roleCode) { this.roleCode = roleCode; }
     public long getBarangayId() { return barangayId; }
     public void setBarangayId(long barangayId) { this.barangayId = barangayId; }
+
     public String getBirthday() {
-        if (birthday == null || birthday.isEmpty() || "N/A".equalsIgnoreCase(birthday)) {
+        if (birthday == null || birthday.trim().isEmpty() || "N/A".equalsIgnoreCase(birthday.trim())) {
             return "";
         }
         return com.lgu.attendancesystem.DatabaseHelper.normalizeBirthday(birthday);
     }
-    public void setBirthday(String birthday) { this.birthday = birthday; }
+
+    public void setBirthday(String birthday) {
+        if (birthday == null || birthday.trim().isEmpty() || "N/A".equalsIgnoreCase(birthday.trim())) {
+            this.birthday = null;
+        } else {
+            this.birthday = com.lgu.attendancesystem.DatabaseHelper.normalizeBirthday(birthday);
+        }
+    }
+
     public int getAge() {
         int computed = com.lgu.attendancesystem.DatabaseHelper.calculateAge(birthday);
         return computed > 0 ? computed : age;

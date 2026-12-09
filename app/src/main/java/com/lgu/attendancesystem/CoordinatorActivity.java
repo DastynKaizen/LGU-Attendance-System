@@ -1,5 +1,6 @@
 package com.lgu.attendancesystem;
 
+import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,7 +25,11 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
 
 import com.lgu.attendancesystem.model.Attendance;
 import com.lgu.attendancesystem.model.NotificationItem;
@@ -35,6 +40,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.webkit.MimeTypeMap;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.FileProvider;
 
 import java.io.File;
@@ -68,6 +74,7 @@ public class CoordinatorActivity extends AppCompatActivity {
     private static final int TAB_LOGS = 2;
     private static final int TAB_WORKERS = 3;
     private int currentTab = TAB_ANNOUNCEMENTS;
+    private static boolean isAnnouncementDialogShowing = false;
 
     private ExecutorService executorService = Executors.newFixedThreadPool(4);
     private Handler autoRefreshHandler = new Handler(Looper.getMainLooper());
@@ -113,6 +120,16 @@ public class CoordinatorActivity extends AppCompatActivity {
         }
         checkAndShowNotifications("Barangay Coordinator", badgeView, false);
 
+        View btnHelp = findViewById(R.id.btnHelpCoord);
+        if (btnHelp != null) {
+            btnHelp.setOnClickListener(v -> UiTourHelper.checkAndShowTour(CoordinatorActivity.this, "Coordinator", true));
+        }
+        getWindow().getDecorView().post(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                UiTourHelper.checkAndShowTour(CoordinatorActivity.this, "Coordinator", false);
+            }
+        });
+
         Button btnVerifyDtrs = findViewById(R.id.btnVerifyDtrs);
         if (btnVerifyDtrs != null) {
             btnVerifyDtrs.setOnClickListener(v -> {
@@ -121,29 +138,51 @@ public class CoordinatorActivity extends AppCompatActivity {
             });
         }
 
-        btnTabAnnouncements.setOnClickListener(v -> {
-            currentTab = TAB_ANNOUNCEMENTS;
-            setTabActive(btnTabAnnouncements, btnTabLogs, btnTabWorkers);
-            loadMemos();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (currentTab != TAB_ANNOUNCEMENTS) {
+                    currentTab = TAB_ANNOUNCEMENTS;
+                    setTabActive(btnTabAnnouncements, btnTabLogs, btnTabWorkers);
+                    loadMemos();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
         });
 
-        btnTabLogs.setOnClickListener(v -> {
-            currentTab = TAB_LOGS;
-            setTabActive(btnTabLogs, btnTabAnnouncements, btnTabWorkers);
-            loadShiftLogs();
-        });
+        if (btnTabAnnouncements != null) {
+            btnTabAnnouncements.setOnClickListener(v -> {
+                currentTab = TAB_ANNOUNCEMENTS;
+                setTabActive(btnTabAnnouncements, btnTabLogs, btnTabWorkers);
+                loadMemos();
+            });
+        }
 
-        btnTabWorkers.setOnClickListener(v -> {
-            currentTab = TAB_WORKERS;
-            setTabActive(btnTabWorkers, btnTabAnnouncements, btnTabLogs);
-            syncCloudWorkersAndLoadRoster();
-        });
+        if (btnTabLogs != null) {
+            btnTabLogs.setOnClickListener(v -> {
+                currentTab = TAB_LOGS;
+                setTabActive(btnTabLogs, btnTabAnnouncements, btnTabWorkers);
+                loadShiftLogs();
+            });
+        }
 
-        btnLogout.setOnClickListener(v -> {
-            sharedPreferences.edit().clear().apply();
-            startActivity(new Intent(CoordinatorActivity.this, MainActivity.class));
-            finish();
-        });
+        if (btnTabWorkers != null) {
+            btnTabWorkers.setOnClickListener(v -> {
+                currentTab = TAB_WORKERS;
+                setTabActive(btnTabWorkers, btnTabAnnouncements, btnTabLogs);
+                syncCloudWorkersAndLoadRoster();
+            });
+        }
+
+        if (btnLogout != null) {
+            btnLogout.setOnClickListener(v -> {
+                sharedPreferences.edit().clear().apply();
+                startActivity(new Intent(CoordinatorActivity.this, MainActivity.class));
+                finish();
+            });
+        }
     }
 
     @Override
@@ -228,15 +267,106 @@ public class CoordinatorActivity extends AppCompatActivity {
     }
 
     private void updateLogStatus(int logId, String newStatus) {
-        dbHelper.updateAttendanceApproval(logId, newStatus);
+        if ("Rejected".equalsIgnoreCase(newStatus) || "REJECTED".equalsIgnoreCase(newStatus)) {
+            showRejectionReasonDialog(logId, -1, null, null, "COORDINATOR", this::loadShiftLogs);
+            return;
+        }
+
+        dbHelper.updateAttendanceApproval(logId, -1, null, null, newStatus, "COORDINATOR", null, null);
         Map<String, Object> updates = new HashMap<>();
-        updates.put("status", newStatus);
+        updates.put("hrmo_approval", newStatus);
+        updates.put("action_by_role", "COORDINATOR");
+        updates.put("approval_timestamp", new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(new java.util.Date()));
         ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(new Callback<List<Attendance>>() {
             @Override public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {}
             @Override public void onFailure(Call<List<Attendance>> call, Throwable t) {}
         });
         Toast.makeText(this, "Log " + newStatus, Toast.LENGTH_SHORT).show();
         loadShiftLogs();
+    }
+
+    private void showRejectionReasonDialog(long logId, long userId, String timeIn, String timeOut, String actorRole, Runnable onRejectedCallback) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("❌ Reject Shift Submission");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 32, 48, 32);
+
+        TextView tvSubtitle = new TextView(this);
+        tvSubtitle.setText("Select or type the reason for rejecting this worker's shift submission:");
+        tvSubtitle.setTextSize(13);
+        tvSubtitle.setTextColor(Color.parseColor("#4B5563"));
+        tvSubtitle.setPadding(0, 0, 0, 16);
+        layout.addView(tvSubtitle);
+
+        final com.google.android.material.textfield.TextInputLayout tilReason = new com.google.android.material.textfield.TextInputLayout(this, null, com.google.android.material.R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox);
+        tilReason.setHint("Custom Rejection Reason");
+
+        final com.google.android.material.textfield.TextInputEditText etReason = new com.google.android.material.textfield.TextInputEditText(tilReason.getContext());
+        etReason.setTextSize(14);
+        etReason.setHint("e.g. Blurry photo, please retake...");
+        tilReason.addView(etReason);
+
+        com.google.android.material.chip.ChipGroup chipGroup = new com.google.android.material.chip.ChipGroup(this);
+        chipGroup.setSingleSelection(true);
+        chipGroup.setPadding(0, 0, 0, 16);
+
+        String[] quickReasons = {
+            "📷 Blurry Check-In Photo",
+            "📷 Blurry End Shift Photo",
+            "🌙 Unclear / Dark Photo",
+            "⚠️ Incomplete Shift Details"
+        };
+
+        for (String r : quickReasons) {
+            com.google.android.material.chip.Chip chip = new com.google.android.material.chip.Chip(this, null, com.google.android.material.R.style.Widget_MaterialComponents_Chip_Choice);
+            chip.setText(r);
+            chip.setTextSize(11f);
+            chip.setCheckable(true);
+            chip.setClickable(true);
+            chip.setOnClickListener(v -> etReason.setText(r.replaceAll("^[^\\w]+", "").trim()));
+            chipGroup.addView(chip);
+        }
+
+        layout.addView(chipGroup);
+        layout.addView(tilReason);
+
+        builder.setView(layout);
+        builder.setPositiveButton("REJECT LOG", (dialog, which) -> {
+            String typedReason = etReason.getText() != null ? etReason.getText().toString().trim() : "";
+            if (typedReason.isEmpty()) {
+                typedReason = "Shift proof photos or details rejected by " + actorRole;
+            }
+
+            String photoTarget = "BOTH";
+            if (typedReason.toLowerCase(Locale.ROOT).contains("check-in") || typedReason.toLowerCase(Locale.ROOT).contains("time-in")) {
+                photoTarget = "CHECK_IN";
+            } else if (typedReason.toLowerCase(Locale.ROOT).contains("end shift") || typedReason.toLowerCase(Locale.ROOT).contains("time-out")) {
+                photoTarget = "TIME_OUT";
+            }
+
+            dbHelper.updateAttendanceApproval(logId, userId, timeOut, timeIn, "Rejected", actorRole, typedReason, photoTarget);
+
+            Map<String, Object> updates = new HashMap<>();
+            updates.put("hrmo_approval", "Rejected");
+            updates.put("rejection_reason", typedReason);
+            updates.put("action_by_role", actorRole);
+            updates.put("approval_timestamp", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date()));
+
+            if (logId > 0) {
+                ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(new Callback<List<Attendance>>() {
+                    @Override public void onResponse(@NonNull Call<List<Attendance>> call, @NonNull Response<List<Attendance>> response) {}
+                    @Override public void onFailure(@NonNull Call<List<Attendance>> call, @NonNull Throwable t) {}
+                });
+            }
+
+            Toast.makeText(this, "Log Rejected!", Toast.LENGTH_SHORT).show();
+            if (onRejectedCallback != null) onRejectedCallback.run();
+        });
+
+        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
+        builder.show();
     }
 
     private void fetchCoordinatorBarangay(TextView tvTitle) {
@@ -697,7 +827,6 @@ public class CoordinatorActivity extends AppCompatActivity {
             return;
         }
 
-        boolean shownPopup = false;
         do {
             String title = cursor.getString(cursor.getColumnIndexOrThrow("title"));
             String msg = cursor.getString(cursor.getColumnIndexOrThrow("message"));
@@ -735,6 +864,23 @@ public class CoordinatorActivity extends AppCompatActivity {
 
             card.addView(tvTitle);
             card.addView(tvMsg);
+
+            int targetBrgyIdx = cursor.getColumnIndex("target_barangay");
+            int targetRoleIdx = cursor.getColumnIndex("target_role");
+            String targetBrgy = targetBrgyIdx != -1 ? cursor.getString(targetBrgyIdx) : null;
+            String targetRole = targetRoleIdx != -1 ? cursor.getString(targetRoleIdx) : null;
+
+            final String fTitle = title;
+            final String fMsg = msg;
+            final String fEventDate = eventDate;
+            final String fBrgy = targetBrgy;
+            final String fRole = targetRole;
+            final String fAttachPath = attachmentPath;
+            final String fAttachName = attachmentName;
+
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> NotificationHelper.showMemoDetailDialog(this, fTitle, fMsg, fEventDate, fBrgy, fRole, fAttachPath, fAttachName, () -> openOrDownloadFile(fAttachPath, fAttachName)));
 
             if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
                 LinearLayout attachmentBox = new LinearLayout(this);
@@ -781,16 +927,27 @@ public class CoordinatorActivity extends AppCompatActivity {
 
             layoutContent.addView(card);
 
-            if (!shownPopup) {
-                shownPopup = true;
+            long memoId = cursor.getColumnIndex("memo_id") != -1 ? cursor.getLong(cursor.getColumnIndexOrThrow("memo_id")) : -1;
+            SharedPreferences notifPrefs = getSharedPreferences("LGU_Notifications", MODE_PRIVATE);
+            boolean popupSeen = memoId > 0 && notifPrefs.getBoolean("popup_seen_memo_" + memoId, false);
+
+            if (!popupSeen && !isAnnouncementDialogShowing && memoId > 0) {
+                isAnnouncementDialogShowing = true;
+                notifPrefs.edit().putBoolean("popup_seen_memo_" + memoId, true).apply();
+
                 android.app.AlertDialog.Builder popupBuilder = new android.app.AlertDialog.Builder(this)
                         .setTitle("📢 New HRMO Announcement")
                         .setMessage("Title: " + title + "\n\n" + msg + (attachmentName != null && !attachmentName.isEmpty() ? "\n\n📎 Attachment: " + attachmentName : ""))
-                        .setPositiveButton("OK", null);
+                        .setPositiveButton("OK", (d, w) -> isAnnouncementDialogShowing = false)
+                        .setOnDismissListener(d -> isAnnouncementDialogShowing = false);
+
                 if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
                     final String p = attachmentPath;
                     final String n = attachmentName;
-                    popupBuilder.setNeutralButton("Open Attachment", (d, w) -> openOrDownloadFile(p, n));
+                    popupBuilder.setNeutralButton("Open Attachment", (d, w) -> {
+                        isAnnouncementDialogShowing = false;
+                        openOrDownloadFile(p, n);
+                    });
                 }
                 popupBuilder.show();
             }
@@ -879,7 +1036,23 @@ public class CoordinatorActivity extends AppCompatActivity {
         if (openSheetOnClick) {
             NotificationHelper.showNotificationSheet(this, role, items, item -> {
                 prefs.edit().putBoolean("read_" + item.getId(), true).apply();
+                if (item.getId().startsWith("memo_")) {
+                    String rawId = item.getId().replace("memo_", "");
+                    prefs.edit().putBoolean("popup_seen_memo_" + rawId, true).apply();
+                }
                 checkAndShowNotifications(role, badgeView, false);
+                if ("MEMO".equalsIgnoreCase(item.getCategory()) || item.getId().startsWith("memo_")) {
+                    currentTab = TAB_ANNOUNCEMENTS;
+                    setTabActive(btnTabAnnouncements, btnTabLogs, btnTabWorkers);
+                    loadMemos();
+                } else if ("SHIFT".equalsIgnoreCase(item.getCategory()) || item.getId().startsWith("coord_att")) {
+                    currentTab = TAB_LOGS;
+                    setTabActive(btnTabLogs, btnTabAnnouncements, btnTabWorkers);
+                    loadShiftLogs();
+                } else if ("DTR".equalsIgnoreCase(item.getCategory()) || item.getId().startsWith("coord_dtr")) {
+                    Intent intent = new Intent(CoordinatorActivity.this, CoordinatorDtrActivity.class);
+                    startActivity(intent);
+                }
             });
         }
     }

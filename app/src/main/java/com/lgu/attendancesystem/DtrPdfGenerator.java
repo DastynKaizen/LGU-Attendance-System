@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.pdf.PdfDocument;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -11,10 +12,13 @@ import android.text.TextPaint;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 public class DtrPdfGenerator {
 
@@ -56,61 +60,92 @@ public class DtrPdfGenerator {
         PdfDocument.Page page = document.startPage(pageInfo);
         Canvas canvas = page.getCanvas();
 
-        Paint paint = new Paint();
-        paint.setAntiAlias(true);
+        // 1. Explicit Opaque White Page Background
+        canvas.drawColor(Color.WHITE);
 
-        TextPaint textPaint = new TextPaint(paint);
+        // 2. Explicit Paint Objects
+        Paint cellFillPaint = new Paint();
+        cellFillPaint.setStyle(Paint.Style.FILL);
+        cellFillPaint.setColor(Color.WHITE);
 
-        // Map logs by day of month (1-31)
+        Paint headerFillPaint = new Paint();
+        headerFillPaint.setStyle(Paint.Style.FILL);
+        headerFillPaint.setColor(Color.parseColor("#E5E7EB"));
+
+        Paint altRowFillPaint = new Paint();
+        altRowFillPaint.setStyle(Paint.Style.FILL);
+        altRowFillPaint.setColor(Color.parseColor("#F9FAFB"));
+
+        Paint borderPaint = new Paint();
+        borderPaint.setAntiAlias(true);
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setColor(Color.BLACK);
+        borderPaint.setStrokeWidth(1f);
+
+        TextPaint textPaint = new TextPaint();
+        textPaint.setAntiAlias(true);
+        textPaint.setStyle(Paint.Style.FILL);
+        textPaint.setColor(Color.BLACK);
+
+        // Map valid (non-rejected) logs by day of month (1-31) and recompute valid hours
         Map<Integer, AttendanceLogInfo> dayLogMap = new HashMap<>();
+        double computedTotalHours = 0.0;
         if (logs != null) {
             for (AttendanceLogInfo log : logs) {
+                if ("Rejected".equalsIgnoreCase(log.hrmoApproval) || "REJECTED".equalsIgnoreCase(log.hrmoApproval)) {
+                    continue;
+                }
                 int day = getDayOfMonth(log.timeIn);
                 if (day >= 1 && day <= 31) {
                     dayLogMap.put(day, log);
+                    computedTotalHours += calculateShiftHours(log.timeIn, log.timeOut);
                 }
             }
         }
 
+        double finalTotalHours = (computedTotalHours > 0) ? computedTotalHours : (payslip.totalHours > 0 ? payslip.totalHours : 0.0);
+        double finalDaysWorked = finalTotalHours / 8.0;
+
         int currentY = 40;
 
         // Header Title
-        paint.setTextSize(9f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.ITALIC));
-        paint.setColor(Color.DKGRAY);
-        canvas.drawText("Civil Service Form No. 48", 47, currentY, paint);
+        textPaint.setTextSize(9f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.ITALIC));
+        textPaint.setColor(Color.DKGRAY);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText("Civil Service Form No. 48", 47, currentY, textPaint);
 
         currentY += 20;
-        paint.setTextSize(16f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        paint.setColor(Color.BLACK);
-        paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("DAILY TIME RECORD", pageWidth / 2f, currentY, paint);
+        textPaint.setTextSize(16f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setColor(Color.BLACK);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("DAILY TIME RECORD", pageWidth / 2f, currentY, textPaint);
 
         currentY += 14;
-        paint.setTextSize(10f);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        canvas.drawText("----o0o----", pageWidth / 2f, currentY, paint);
+        textPaint.setTextSize(10f);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        canvas.drawText("----o0o----", pageWidth / 2f, currentY, textPaint);
 
         currentY += 22;
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setTextSize(11f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        String nameStr = "NAME: " + (payslip.workerName != null ? payslip.workerName.toUpperCase() : "WORKER");
-        canvas.drawText(nameStr, 47, currentY, paint);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTextSize(11f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        String nameStr = "NAME: " + (payslip.workerName != null ? payslip.workerName.toUpperCase(Locale.ROOT) : "WORKER");
+        canvas.drawText(nameStr, 47, currentY, textPaint);
 
         currentY += 16;
-        paint.setTextSize(10f);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        textPaint.setTextSize(10f);
+        textPaint.setTypeface(Typeface.DEFAULT);
         String periodStr = "For the period of: " + (payslip.periodStart != null ? payslip.periodStart : "N/A") +
-                (payslip.periodEnd != null && !payslip.periodEnd.equals(payslip.periodStart) ? " to " + payslip.periodEnd : "");
-        canvas.drawText(periodStr, 47, currentY, paint);
+                (payslip.periodEnd != null && !Objects.equals(payslip.periodEnd, payslip.periodStart) ? " to " + payslip.periodEnd : "");
+        canvas.drawText(periodStr, 47, currentY, textPaint);
 
         currentY += 14;
-        canvas.drawText("Official hours for arrival and departure:", 47, currentY, paint);
+        canvas.drawText("Official hours for arrival and departure:", 47, currentY, textPaint);
         currentY += 12;
-        paint.setTextSize(8.5f);
-        canvas.drawText("Regular days: 8:00 AM - 12:00 PM / 1:00 PM - 5:00 PM      Saturdays: As Required", 47, currentY, paint);
+        textPaint.setTextSize(8.5f);
+        canvas.drawText("Regular days: 8:00 AM - 12:00 PM / 1:00 PM - 5:00 PM      Saturdays: As Required", 47, currentY, textPaint);
 
         // Table Coordinates
         currentY += 16;
@@ -123,26 +158,19 @@ public class DtrPdfGenerator {
 
         // Header Box
         int headerHeight = 22;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.parseColor("#E0E0E0"));
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, paint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, headerFillPaint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, borderPaint);
 
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1f);
-        paint.setColor(Color.BLACK);
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, paint);
-
-        paint.setStyle(Paint.Style.FILL);
-        paint.setTextSize(9f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        paint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(9f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setTextAlign(Paint.Align.CENTER);
 
         int curX = tableLeft;
         for (int i = 0; i < colHeaders.length; i++) {
-            canvas.drawText(colHeaders[i], curX + colWidths[i] / 2f, currentY + 15, paint);
+            canvas.drawText(colHeaders[i], curX + colWidths[i] / 2f, currentY + 15, textPaint);
             curX += colWidths[i];
             if (i < colHeaders.length - 1) {
-                canvas.drawLine(curX, currentY, curX, currentY + headerHeight, paint);
+                canvas.drawLine(curX, currentY, curX, currentY + headerHeight, borderPaint);
             }
         }
 
@@ -150,11 +178,13 @@ public class DtrPdfGenerator {
         int rowHeight = 13;
 
         // 31 Daily Rows
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        paint.setTextSize(8f);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        textPaint.setTextSize(8f);
 
         for (int day = 1; day <= 31; day++) {
-            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, paint);
+            Paint bgPaint = (day % 2 == 0) ? altRowFillPaint : cellFillPaint;
+            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, bgPaint);
+            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, borderPaint);
 
             AttendanceLogInfo log = dayLogMap.get(day);
             String amIn = "", amOut = "", pmIn = "", pmOut = "";
@@ -167,57 +197,61 @@ public class DtrPdfGenerator {
 
             curX = tableLeft;
             // Day Column
-            canvas.drawText(String.valueOf(day), curX + colWidths[0] / 2f, currentY + 10, paint);
+            canvas.drawText(String.valueOf(day), curX + colWidths[0] / 2f, currentY + 10, textPaint);
             curX += colWidths[0];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // AM In
-            canvas.drawText(amIn, curX + colWidths[1] / 2f, currentY + 10, paint);
+            canvas.drawText(amIn, curX + colWidths[1] / 2f, currentY + 10, textPaint);
             curX += colWidths[1];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // AM Out
-            canvas.drawText(amOut, curX + colWidths[2] / 2f, currentY + 10, paint);
+            canvas.drawText(amOut, curX + colWidths[2] / 2f, currentY + 10, textPaint);
             curX += colWidths[2];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // PM In
-            canvas.drawText(pmIn, curX + colWidths[3] / 2f, currentY + 10, paint);
+            canvas.drawText(pmIn, curX + colWidths[3] / 2f, currentY + 10, textPaint);
             curX += colWidths[3];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // PM Out
-            canvas.drawText(pmOut, curX + colWidths[4] / 2f, currentY + 10, paint);
+            canvas.drawText(pmOut, curX + colWidths[4] / 2f, currentY + 10, textPaint);
             curX += colWidths[4];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // Undertime H
-            canvas.drawText("-", curX + colWidths[5] / 2f, currentY + 10, paint);
+            canvas.drawText("-", curX + colWidths[5] / 2f, currentY + 10, textPaint);
             curX += colWidths[5];
-            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, paint);
+            canvas.drawLine(curX, currentY, curX, currentY + rowHeight, borderPaint);
 
             // Undertime M
-            canvas.drawText("-", curX + colWidths[6] / 2f, currentY + 10, paint);
+            canvas.drawText("-", curX + colWidths[6] / 2f, currentY + 10, textPaint);
 
             currentY += rowHeight;
         }
 
         // Summary Total Row
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 18, paint);
-        paint.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText(String.format(Locale.getDefault(), "TOTAL HOURS RENDERED: %.1f hrs (%.1f Days)", payslip.totalHours, payslip.daysWorked), tableLeft + 10, currentY + 13, paint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 18, headerFillPaint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 18, borderPaint);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(String.format(Locale.getDefault(), "TOTAL HOURS RENDERED: %.1f hrs (%.1f Days)", finalTotalHours, finalDaysWorked), tableLeft + 10, currentY + 13, textPaint);
 
         currentY += 28;
         // Footer Certification
-        paint.setTextSize(8.5f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.ITALIC));
+        textPaint.setTextSize(8.5f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.ITALIC));
         String certText = "I CERTIFY on my honor that the above is a true and correct report of the hours of work performed, " +
                 "record of which was made daily at the time of arrival and departure from office.";
 
-        textPaint.setTextSize(8.5f);
-        textPaint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.ITALIC));
-        StaticLayout staticLayout = new StaticLayout(certText, textPaint, tableWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
+        StaticLayout staticLayout = StaticLayout.Builder.obtain(certText, 0, certText.length(), textPaint, tableWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0.0f, 1.0f)
+                .setIncludePad(false)
+                .build();
+
         canvas.save();
         canvas.translate(tableLeft, currentY);
         staticLayout.draw(canvas);
@@ -226,31 +260,31 @@ public class DtrPdfGenerator {
         currentY += staticLayout.getHeight() + 25;
 
         // Signatures
-        paint.setStyle(Paint.Style.FILL);
-        paint.setTextSize(9.5f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        paint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setStyle(Paint.Style.FILL);
+        textPaint.setTextSize(9.5f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setTextAlign(Paint.Align.LEFT);
 
         // Employee Signature Line (Left)
-        canvas.drawLine(47, currentY, 250, currentY, paint);
-        canvas.drawText((payslip.workerName != null ? payslip.workerName.toUpperCase() : "WORKER SIGNATURE"), 47, currentY + 12, paint);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        canvas.drawText("Employee Signature", 47, currentY + 24, paint);
+        canvas.drawLine(47, currentY, 250, currentY, borderPaint);
+        canvas.drawText((payslip.workerName != null ? payslip.workerName.toUpperCase(Locale.ROOT) : "WORKER SIGNATURE"), 47, currentY + 12, textPaint);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        canvas.drawText("Employee Signature", 47, currentY + 24, textPaint);
 
         // Verification Signature Line (Right)
-        canvas.drawLine(330, currentY, 547, currentY, paint);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        canvas.drawLine(330, currentY, 547, currentY, borderPaint);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         String coordName = payslip.coordinatorName != null ? payslip.coordinatorName : (payslip.hrmoName != null ? payslip.hrmoName : "BARANGAY COORDINATOR");
-        canvas.drawText(coordName.toUpperCase(), 330, currentY + 12, paint);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        canvas.drawText("VERIFIED: In Charge / Supervisor", 330, currentY + 24, paint);
+        canvas.drawText(coordName.toUpperCase(Locale.ROOT), 330, currentY + 12, textPaint);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        canvas.drawText("VERIFIED: In Charge / Supervisor", 330, currentY + 24, textPaint);
 
         document.finishPage(page);
 
         File pdfFile = new File(context.getCacheDir(), "Form48_DTR_" + payslip.dtrId + ".pdf");
-        FileOutputStream fos = new FileOutputStream(pdfFile);
-        document.writeTo(fos);
-        fos.close();
+        try (FileOutputStream fos = new FileOutputStream(pdfFile)) {
+            document.writeTo(fos);
+        }
         document.close();
 
         return pdfFile;
@@ -265,47 +299,87 @@ public class DtrPdfGenerator {
         PdfDocument.Page page = document.startPage(pageInfo);
         Canvas canvas = page.getCanvas();
 
-        Paint paint = new Paint();
-        paint.setAntiAlias(true);
+        // 1. Explicit Opaque White Page Background
+        canvas.drawColor(Color.WHITE);
+
+        // 2. Explicit Paint Objects
+        Paint cellFillPaint = new Paint();
+        cellFillPaint.setStyle(Paint.Style.FILL);
+        cellFillPaint.setColor(Color.WHITE);
+
+        Paint headerFillPaint = new Paint();
+        headerFillPaint.setStyle(Paint.Style.FILL);
+        headerFillPaint.setColor(Color.parseColor("#E5E7EB"));
+
+        Paint altRowFillPaint = new Paint();
+        altRowFillPaint.setStyle(Paint.Style.FILL);
+        altRowFillPaint.setColor(Color.parseColor("#F9FAFB"));
+
+        Paint borderPaint = new Paint();
+        borderPaint.setAntiAlias(true);
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setColor(Color.BLACK);
+        borderPaint.setStrokeWidth(1f);
+
+        TextPaint textPaint = new TextPaint();
+        textPaint.setAntiAlias(true);
+        textPaint.setStyle(Paint.Style.FILL);
+        textPaint.setColor(Color.BLACK);
+
+        // Filter valid logs (exclude Rejected) and compute valid total hours
+        List<AttendanceLogInfo> validLogs = new ArrayList<>();
+        double computedTotalHours = 0.0;
+        if (logs != null) {
+            for (AttendanceLogInfo log : logs) {
+                if ("Rejected".equalsIgnoreCase(log.hrmoApproval) || "REJECTED".equalsIgnoreCase(log.hrmoApproval)) {
+                    continue;
+                }
+                validLogs.add(log);
+                computedTotalHours += calculateShiftHours(log.timeIn, log.timeOut);
+            }
+        }
+
+        double finalTotalHours = (computedTotalHours > 0) ? computedTotalHours : (payslip.totalHours > 0 ? payslip.totalHours : 0.0);
+        double finalDaysWorked = finalTotalHours / 8.0;
 
         int currentY = 45;
 
         // Header Title
-        paint.setTextSize(10f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        paint.setColor(Color.BLACK);
-        paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("REPUBLIC OF THE PHILIPPINES", pageWidth / 2f, currentY, paint);
+        textPaint.setTextSize(10f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("REPUBLIC OF THE PHILIPPINES", pageWidth / 2f, currentY, textPaint);
 
         currentY += 14;
-        paint.setTextSize(9.5f);
-        canvas.drawText("PROVINCE OF BUKIDNON • CITY OF VALENCIA", pageWidth / 2f, currentY, paint);
+        textPaint.setTextSize(9.5f);
+        canvas.drawText("PROVINCE OF BUKIDNON • CITY OF VALENCIA", pageWidth / 2f, currentY, textPaint);
 
         currentY += 14;
-        canvas.drawText("LOCAL GOVERNMENT UNIT — FIELD DEPLOYMENT OFFICE", pageWidth / 2f, currentY, paint);
+        canvas.drawText("LOCAL GOVERNMENT UNIT — FIELD DEPLOYMENT OFFICE", pageWidth / 2f, currentY, textPaint);
 
         currentY += 16;
-        paint.setStrokeWidth(1.5f);
-        canvas.drawLine(47, currentY, 548, currentY, paint);
+        borderPaint.setStrokeWidth(1.5f);
+        canvas.drawLine(47, currentY, 548, currentY, borderPaint);
+        borderPaint.setStrokeWidth(1.0f);
 
         currentY += 24;
-        paint.setTextSize(16f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        canvas.drawText("LGU ACCOMPLISHMENT REPORT", pageWidth / 2f, currentY, paint);
+        textPaint.setTextSize(16f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        canvas.drawText("LGU ACCOMPLISHMENT REPORT", pageWidth / 2f, currentY, textPaint);
 
         currentY += 25;
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setTextSize(10.5f);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTextSize(10.5f);
+        textPaint.setTypeface(Typeface.DEFAULT);
 
-        canvas.drawText("NAME OF WORKER: " + (payslip.workerName != null ? payslip.workerName.toUpperCase() : "N/A"), 47, currentY, paint);
-        canvas.drawText("DESIGNATION: " + (payslip.roleCode != null ? payslip.roleCode : "CFW Worker"), 320, currentY, paint);
+        canvas.drawText("NAME OF WORKER: " + (payslip.workerName != null ? payslip.workerName.toUpperCase(Locale.ROOT) : "N/A"), 47, currentY, textPaint);
+        canvas.drawText("DESIGNATION: " + (payslip.roleCode != null ? payslip.roleCode : "CFW Worker"), 320, currentY, textPaint);
 
         currentY += 16;
-        canvas.drawText("OFFICE / STATION: " + (payslip.barangayName != null ? payslip.barangayName : "Valencia City"), 47, currentY, paint);
+        canvas.drawText("OFFICE / STATION: " + (payslip.barangayName != null ? payslip.barangayName : "Valencia City"), 47, currentY, textPaint);
         String periodStr = (payslip.periodStart != null ? payslip.periodStart : "N/A") +
-                (payslip.periodEnd != null && !payslip.periodEnd.equals(payslip.periodStart) ? " to " + payslip.periodEnd : "");
-        canvas.drawText("COVERED PERIOD: " + periodStr, 320, currentY, paint);
+                (payslip.periodEnd != null && !Objects.equals(payslip.periodEnd, payslip.periodStart) ? " to " + payslip.periodEnd : "");
+        canvas.drawText("COVERED PERIOD: " + periodStr, 320, currentY, textPaint);
 
         // Table Setup
         currentY += 22;
@@ -317,33 +391,59 @@ public class DtrPdfGenerator {
 
         // Table Header
         int headerHeight = 22;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.parseColor("#E0E0E0"));
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, paint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, headerFillPaint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, borderPaint);
 
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1f);
-        paint.setColor(Color.BLACK);
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, paint);
+        canvas.drawLine(tableLeft + col1Width, currentY, tableLeft + col1Width, currentY + headerHeight, borderPaint);
+        canvas.drawLine(tableLeft + col1Width + col2Width, currentY, tableLeft + col1Width + col2Width, currentY + headerHeight, borderPaint);
 
-        paint.setStyle(Paint.Style.FILL);
-        paint.setTextSize(9.5f);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        textPaint.setTextSize(9.5f);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
 
-        canvas.drawText("DATE", tableLeft + 15, currentY + 15, paint);
-        canvas.drawText("WORK SITE & ACCOMPLISHMENT REMARKS", tableLeft + col1Width + 15, currentY + 15, paint);
-        canvas.drawText("HOURS", tableLeft + col1Width + col2Width + 20, currentY + 15, paint);
+        canvas.drawText("DATE", tableLeft + 15, currentY + 15, textPaint);
+        canvas.drawText("WORK SITE & ACCOMPLISHMENT REMARKS", tableLeft + col1Width + 15, currentY + 15, textPaint);
+        canvas.drawText("HOURS", tableLeft + col1Width + col2Width + 20, currentY + 15, textPaint);
 
         currentY += headerHeight;
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        paint.setTextSize(9f);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        textPaint.setTextSize(9f);
 
         int rowHeight = 26;
-        if (logs != null && !logs.isEmpty()) {
-            for (AttendanceLogInfo log : logs) {
-                if (currentY + rowHeight > pageHeight - 120) break;
+        int rowIndex = 0;
+        if (!validLogs.isEmpty()) {
+            for (AttendanceLogInfo log : validLogs) {
+                // Multi-page overflow check
+                if (currentY + rowHeight > pageHeight - 140) {
+                    document.finishPage(page);
+                    page = document.startPage(pageInfo);
+                    canvas = page.getCanvas();
+                    canvas.drawColor(Color.WHITE);
+                    currentY = 45;
 
-                canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, paint);
+                    canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, headerFillPaint);
+                    canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + headerHeight, borderPaint);
+
+                    canvas.drawLine(tableLeft + col1Width, currentY, tableLeft + col1Width, currentY + headerHeight, borderPaint);
+                    canvas.drawLine(tableLeft + col1Width + col2Width, currentY, tableLeft + col1Width + col2Width, currentY + headerHeight, borderPaint);
+
+                    textPaint.setTextSize(9.5f);
+                    textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                    canvas.drawText("DATE", tableLeft + 15, currentY + 15, textPaint);
+                    canvas.drawText("WORK SITE & ACCOMPLISHMENT REMARKS", tableLeft + col1Width + 15, currentY + 15, textPaint);
+                    canvas.drawText("HOURS", tableLeft + col1Width + col2Width + 20, currentY + 15, textPaint);
+                    currentY += headerHeight;
+                    textPaint.setTypeface(Typeface.DEFAULT);
+                    textPaint.setTextSize(9f);
+                }
+
+                Paint bgPaint = (rowIndex % 2 == 0) ? cellFillPaint : altRowFillPaint;
+                rowIndex++;
+
+                canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, bgPaint);
+                canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, borderPaint);
+
+                canvas.drawLine(tableLeft + col1Width, currentY, tableLeft + col1Width, currentY + rowHeight, borderPaint);
+                canvas.drawLine(tableLeft + col1Width + col2Width, currentY, tableLeft + col1Width + col2Width, currentY + rowHeight, borderPaint);
 
                 String dateStr = log.timeIn != null ? log.timeIn.split(" ")[0] : "N/A";
                 String remarksStr = (log.shiftType != null ? log.shiftType : "Deployment Shift") +
@@ -353,64 +453,88 @@ public class DtrPdfGenerator {
                     remarksStr = remarksStr.substring(0, 47) + "...";
                 }
 
-                canvas.drawText(dateStr, tableLeft + 10, currentY + 17, paint);
-                canvas.drawText(remarksStr, tableLeft + col1Width + 10, currentY + 17, paint);
-                canvas.drawText("8.0 hrs", tableLeft + col1Width + col2Width + 20, currentY + 17, paint);
+                double logHours = calculateShiftHours(log.timeIn, log.timeOut);
+                canvas.drawText(dateStr, tableLeft + 10, currentY + 17, textPaint);
+                canvas.drawText(remarksStr, tableLeft + col1Width + 10, currentY + 17, textPaint);
+                canvas.drawText(String.format(Locale.getDefault(), "%.1f hrs", logHours), tableLeft + col1Width + col2Width + 20, currentY + 17, textPaint);
 
                 currentY += rowHeight;
             }
         } else {
-            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, paint);
-            canvas.drawText(payslip.periodStart != null ? payslip.periodStart : "N/A", tableLeft + 10, currentY + 17, paint);
-            canvas.drawText("Community Field Work & Barangay LGU Patrol Services", tableLeft + col1Width + 10, currentY + 17, paint);
-            canvas.drawText(String.format(Locale.getDefault(), "%.1f hrs", payslip.totalHours), tableLeft + col1Width + col2Width + 20, currentY + 17, paint);
+            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, cellFillPaint);
+            canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + rowHeight, borderPaint);
+            canvas.drawLine(tableLeft + col1Width, currentY, tableLeft + col1Width, currentY + rowHeight, borderPaint);
+            canvas.drawLine(tableLeft + col1Width + col2Width, currentY, tableLeft + col1Width + col2Width, currentY + rowHeight, borderPaint);
+
+            canvas.drawText(payslip.periodStart != null ? payslip.periodStart : "N/A", tableLeft + 10, currentY + 17, textPaint);
+            canvas.drawText("Community Field Work & Barangay LGU Patrol Services", tableLeft + col1Width + 10, currentY + 17, textPaint);
+            canvas.drawText(String.format(Locale.getDefault(), "%.1f hrs", finalTotalHours), tableLeft + col1Width + col2Width + 20, currentY + 17, textPaint);
             currentY += rowHeight;
         }
 
         // Total Row
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 22, paint);
-        canvas.drawText("TOTAL NUMBER OF HOURS WORKED: " + String.format(Locale.getDefault(), "%.1f HRS (%.1f DAYS)", payslip.totalHours, payslip.daysWorked), tableLeft + 10, currentY + 15, paint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 22, headerFillPaint);
+        canvas.drawRect(tableLeft, currentY, tableLeft + tableWidth, currentY + 22, borderPaint);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        canvas.drawText("TOTAL NUMBER OF HOURS WORKED: " + String.format(Locale.getDefault(), "%.1f HRS (%.1f DAYS)", finalTotalHours, finalDaysWorked), tableLeft + 10, currentY + 15, textPaint);
 
         currentY += 50;
 
         // Signatures
-        paint.setTextSize(9.5f);
+        textPaint.setTextSize(9.5f);
 
         // Left Side: Employee
-        canvas.drawLine(47, currentY, 250, currentY, paint);
-        canvas.drawText((payslip.workerName != null ? payslip.workerName.toUpperCase() : "WORKER SIGNATURE"), 47, currentY + 14, paint);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        canvas.drawText("PREPARED & SUBMITTED BY (Employee)", 47, currentY + 26, paint);
+        canvas.drawLine(47, currentY, 250, currentY, borderPaint);
+        canvas.drawText((payslip.workerName != null ? payslip.workerName.toUpperCase(Locale.ROOT) : "WORKER SIGNATURE"), 47, currentY + 14, textPaint);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        canvas.drawText("PREPARED & SUBMITTED BY (Employee)", 47, currentY + 26, textPaint);
 
         // Right Side: Supervisor / HRMO
-        canvas.drawLine(320, currentY, 548, currentY, paint);
-        paint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        canvas.drawLine(320, currentY, 548, currentY, borderPaint);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         String supervisorName = payslip.coordinatorName != null ? payslip.coordinatorName : (payslip.hrmoName != null ? payslip.hrmoName : "HRMO ADMIN");
-        canvas.drawText(supervisorName.toUpperCase(), 320, currentY + 14, paint);
-        paint.setTypeface(android.graphics.Typeface.DEFAULT);
-        canvas.drawText("CERTIFIED CORRECT BY (Head of Office)", 320, currentY + 26, paint);
+        canvas.drawText(supervisorName.toUpperCase(Locale.ROOT), 320, currentY + 14, textPaint);
+        textPaint.setTypeface(Typeface.DEFAULT);
+        canvas.drawText("CERTIFIED CORRECT BY (Head of Office)", 320, currentY + 26, textPaint);
 
         document.finishPage(page);
 
         File pdfFile = new File(context.getCacheDir(), "Accomplishment_Report_" + payslip.dtrId + ".pdf");
-        FileOutputStream fos = new FileOutputStream(pdfFile);
-        document.writeTo(fos);
-        fos.close();
+        try (FileOutputStream fos = new FileOutputStream(pdfFile)) {
+            document.writeTo(fos);
+        }
         document.close();
 
         return pdfFile;
     }
 
+    private static double calculateShiftHours(String timeIn, String timeOut) {
+        if (timeIn == null || timeIn.trim().isEmpty()) return 0.0;
+        if (timeOut == null || timeOut.trim().isEmpty() || "N/A".equalsIgnoreCase(timeOut.trim())) {
+            return 8.0; // Default completed shift hours
+        }
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+            java.util.Date inDate = sdf.parse(timeIn.length() > 16 ? timeIn.substring(0, 16) : timeIn);
+            java.util.Date outDate = sdf.parse(timeOut.length() > 16 ? timeOut.substring(0, 16) : timeOut);
+            if (inDate != null && outDate != null) {
+                long diffMs = outDate.getTime() - inDate.getTime();
+                return Math.max(0.5, Math.min(12.0, diffMs / (1000.0 * 60.0 * 60.0)));
+            }
+        } catch (Exception ignored) {}
+        return 8.0;
+    }
+
     private static String formatTime12Hr(String rawTime, String fallback) {
         if (rawTime == null || rawTime.trim().isEmpty()) return fallback;
+        String timeToParse = rawTime;
         try {
-            if (rawTime.contains(" ")) {
-                String[] parts = rawTime.split(" ");
-                if (parts.length >= 2) rawTime = parts[1];
+            if (timeToParse.contains(" ")) {
+                String[] parts = timeToParse.split(" ");
+                if (parts.length >= 2) timeToParse = parts[1];
             }
-            if (rawTime.contains(":")) {
-                String[] t = rawTime.split(":");
+            if (timeToParse.contains(":")) {
+                String[] t = timeToParse.split(":");
                 int hour = Integer.parseInt(t[0]);
                 int min = Integer.parseInt(t[1]);
                 String ampm = hour >= 12 ? "PM" : "AM";

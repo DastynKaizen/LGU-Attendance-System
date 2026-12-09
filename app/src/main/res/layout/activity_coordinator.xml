@@ -4,17 +4,19 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#F0F4F8">
+    android:background="@color/bg_screen">
 
     <!-- Top Action Bar -->
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#F0F4F8"
+        android:background="@color/bg_screen"
         app:elevation="0dp">
         <androidx.appcompat.widget.Toolbar
             android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize">
+            android:layout_height="?attr/actionBarSize"
+            app:contentInsetStart="16dp"
+            app:contentInsetEnd="16dp">
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="match_parent">
@@ -30,9 +32,9 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Coordinator Portal"
-                    android:textColor="#111827"
-                    android:textSize="17sp"
-                    android:fontFamily="sans-serif-black" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:fontFamily="sans-serif-bold" />
 
                 <LinearLayout
                     android:id="@+id/layoutRightActionsCoord"
@@ -45,15 +47,15 @@
 
                     <FrameLayout
                         android:id="@+id/btnNotificationBellCoord"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:focusable="true">
 
                         <ImageView
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
                             android:layout_gravity="center"
                             android:src="@drawable/ic_notification_bell_dark" />
 
@@ -62,37 +64,68 @@
                             android:layout_width="10dp"
                             android:layout_height="10dp"
                             android:layout_gravity="top|end"
-                            android:layout_marginTop="6dp"
-                            android:layout_marginEnd="6dp"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginEnd="4dp"
                             android:background="@drawable/bg_notification_badge"
                             android:visibility="gone" />
                     </FrameLayout>
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnHelpCoord"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:minWidth="36dp"
+                        android:paddingHorizontal="0dp"
+                        android:paddingVertical="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        app:icon="@drawable/ic_help"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconSize="20dp"
+                        app:iconTint="@color/primary"
+                        android:contentDescription="Help" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEditProfileCoord"
                         style="@style/Widget.MaterialComponents.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="My Profile"
-                        android:textAllCaps="false"
-                        android:textColor="@color/primary"
-                        android:fontFamily="sans-serif-bold"
-                        android:textSize="13sp"
-                        android:minWidth="0dp"
-                        android:paddingHorizontal="8dp"/>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:minWidth="36dp"
+                        android:paddingHorizontal="0dp"
+                        android:paddingVertical="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        app:icon="@drawable/ic_person"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconSize="20dp"
+                        app:iconTint="@color/primary"
+                        android:contentDescription="Edit Profile" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnLogoutCoord"
                         style="@style/Widget.MaterialComponents.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Logout"
-                        android:textAllCaps="false"
-                        android:textColor="#BA1A1A"
-                        android:fontFamily="sans-serif-medium"
-                        android:textSize="13sp"
-                        android:minWidth="0dp"
-                        android:paddingHorizontal="8dp"/>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:minWidth="36dp"
+                        android:paddingHorizontal="0dp"
+                        android:paddingVertical="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        app:icon="@drawable/ic_logout"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconSize="20dp"
+                        app:iconTint="@color/danger"
+                        android:contentDescription="Logout" />
                 </LinearLayout>
             </RelativeLayout>
         </androidx.appcompat.widget.Toolbar>
@@ -102,34 +135,37 @@
         android:id="@+id/btnVerifyDtrs"
         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:layout_margin="16dp"
+        android:layout_height="48dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="12dp"
         app:strokeColor="@color/primary"
         android:text="Lvl 1: Verify &amp; Endorse DTRs"
         android:textAllCaps="false"
         android:textColor="@color/primary"
-        android:textSize="16sp"
+        android:textSize="14sp"
         android:fontFamily="sans-serif-bold"
-        app:cornerRadius="32dp" />
+        app:cornerRadius="12dp" />
 
+    <!-- Segmented Tab Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
-        android:layout_marginBottom="16dp">
+        android:layout_marginBottom="12dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTabAnnouncements"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:text="Memos"
             android:textAllCaps="false"
             android:textSize="13sp"
+            android:fontFamily="sans-serif-medium"
             app:backgroundTint="@color/primary"
-            android:textColor="#FFFFFF"
-            app:cornerRadius="24dp"
+            android:textColor="@color/white"
+            app:cornerRadius="12dp"
             android:layout_marginEnd="4dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"/>
@@ -137,14 +173,15 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTabLogs"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:text="Logs"
             android:textAllCaps="false"
             android:textSize="13sp"
-            app:backgroundTint="#FFFFFF"
-            android:textColor="#4B5563"
-            app:cornerRadius="24dp"
+            android:fontFamily="sans-serif-medium"
+            app:backgroundTint="@color/surface"
+            android:textColor="@color/text_secondary"
+            app:cornerRadius="12dp"
             android:layout_marginHorizontal="2dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"/>
@@ -152,14 +189,15 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTabWorkers"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:text="Team"
             android:textAllCaps="false"
             android:textSize="13sp"
-            app:backgroundTint="#FFFFFF"
-            android:textColor="#4B5563"
-            app:cornerRadius="24dp"
+            android:fontFamily="sans-serif-medium"
+            app:backgroundTint="@color/surface"
+            android:textColor="@color/text_secondary"
+            app:cornerRadius="12dp"
             android:layout_marginStart="4dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"/>

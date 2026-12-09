@@ -4,8 +4,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
-import android.view.LayoutInflater;
-import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -16,6 +14,7 @@ import com.google.android.material.card.MaterialCardView;
 import com.lgu.attendancesystem.model.NotificationItem;
 
 import java.util.List;
+import java.util.Locale;
 
 public class NotificationHelper {
 
@@ -40,7 +39,8 @@ public class NotificationHelper {
         header.setPadding(0, 0, 0, 32);
 
         TextView tvTitle = new TextView(context);
-        tvTitle.setText("🔔 " + roleName + " Notifications");
+        String titleText = "🔔 " + (roleName != null ? roleName : "System") + " Notifications";
+        tvTitle.setText(titleText);
         tvTitle.setTextSize(20);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setTextColor(Color.parseColor("#1A1C19"));
@@ -49,10 +49,12 @@ public class NotificationHelper {
 
         TextView tvBadge = new TextView(context);
         int unreadCount = 0;
-        for (NotificationItem item : notifications) {
-            if (!item.isRead()) unreadCount++;
+        if (notifications != null) {
+            for (NotificationItem item : notifications) {
+                if (!item.isRead()) unreadCount++;
+            }
         }
-        tvBadge.setText(unreadCount + " New");
+        tvBadge.setText(String.format(Locale.getDefault(), "%d New", unreadCount));
         tvBadge.setTextSize(12);
         tvBadge.setTextColor(Color.WHITE);
         tvBadge.setPadding(24, 8, 24, 8);
@@ -66,7 +68,7 @@ public class NotificationHelper {
         header.addView(tvBadge);
         root.addView(header);
 
-        if (notifications.isEmpty()) {
+        if (notifications == null || notifications.isEmpty()) {
             TextView emptyText = new TextView(context);
             emptyText.setText("✨ You're all caught up! No notifications right now.");
             emptyText.setTextSize(15);
@@ -94,7 +96,8 @@ public class NotificationHelper {
                 cardBody.setPadding(32, 24, 32, 24);
 
                 TextView itemTitle = new TextView(context);
-                itemTitle.setText(getEmojiForCategory(item.getCategory()) + " " + item.getTitle());
+                String cardTitleText = getEmojiForCategory(item.getCategory()) + " " + item.getTitle();
+                itemTitle.setText(cardTitleText);
                 itemTitle.setTextSize(16);
                 itemTitle.setTypeface(null, android.graphics.Typeface.BOLD);
                 itemTitle.setTextColor(Color.parseColor("#1A1C19"));
@@ -211,6 +214,166 @@ public class NotificationHelper {
         cardBg.setColor(Color.WHITE);
         cardBg.setCornerRadius(32f);
         layout.setBackground(cardBg);
+
+        dialog.show();
+    }
+
+    /**
+     * Display a rich, modern Memo Details dialog when tapping a memo card.
+     */
+    public static void showMemoDetailDialog(Context context, String title, String message, String eventDatetime, String targetBarangay, String targetRole, String attachmentPath, String attachmentName, Runnable onAttachmentClick) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 48, 48, 48);
+
+        // Header Category Badge
+        LinearLayout topHeader = new LinearLayout(context);
+        topHeader.setOrientation(LinearLayout.HORIZONTAL);
+        topHeader.setGravity(Gravity.CENTER_VERTICAL);
+        topHeader.setPadding(0, 0, 0, 16);
+
+        TextView tvCategoryBadge = new TextView(context);
+        String category = "GENERAL";
+        String cleanTitle = title != null ? title : "Announcement";
+        if (cleanTitle.startsWith("[")) {
+            int closeIndex = cleanTitle.indexOf("]");
+            if (closeIndex > 0) {
+                category = cleanTitle.substring(1, closeIndex).trim();
+                cleanTitle = cleanTitle.substring(closeIndex + 1).trim();
+            }
+        }
+
+        tvCategoryBadge.setText("📢 " + category.toUpperCase(Locale.ROOT));
+        tvCategoryBadge.setTextSize(11);
+        tvCategoryBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvCategoryBadge.setPadding(20, 8, 20, 8);
+
+        GradientDrawable catBg = new GradientDrawable();
+        if ("URGENT".equalsIgnoreCase(category) || "CRITICAL".equalsIgnoreCase(category)) {
+            catBg.setColor(Color.parseColor("#FEE2E2"));
+            tvCategoryBadge.setTextColor(Color.parseColor("#DC2626"));
+        } else if ("EVENT".equalsIgnoreCase(category)) {
+            catBg.setColor(Color.parseColor("#DBEAFE"));
+            tvCategoryBadge.setTextColor(Color.parseColor("#2563EB"));
+        } else if ("ADVISORY".equalsIgnoreCase(category)) {
+            catBg.setColor(Color.parseColor("#FEF3C7"));
+            tvCategoryBadge.setTextColor(Color.parseColor("#D97706"));
+        } else {
+            catBg.setColor(Color.parseColor("#E8F5E9"));
+            tvCategoryBadge.setTextColor(Color.parseColor("#006C4C"));
+        }
+        catBg.setCornerRadius(16f);
+        tvCategoryBadge.setBackground(catBg);
+
+        topHeader.addView(tvCategoryBadge);
+        layout.addView(topHeader);
+
+        // Title
+        TextView tvTitle = new TextView(context);
+        tvTitle.setText(cleanTitle);
+        tvTitle.setTextSize(18);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setTextColor(Color.parseColor("#111827"));
+        tvTitle.setPadding(0, 0, 0, 12);
+        layout.addView(tvTitle);
+
+        // Context Subtext (Target Audience / Barangay & Event Date)
+        StringBuilder subInfo = new StringBuilder();
+        if (targetBarangay != null && !targetBarangay.isEmpty()) {
+            subInfo.append("📍 Target: ").append("ALL".equalsIgnoreCase(targetBarangay) ? "All Barangays" : targetBarangay);
+        }
+        if (targetRole != null && !targetRole.isEmpty()) {
+            if (subInfo.length() > 0) subInfo.append(" • ");
+            subInfo.append("👥 ").append("ALL".equalsIgnoreCase(targetRole) ? "All Personnel" : targetRole);
+        }
+        if (eventDatetime != null && !eventDatetime.isEmpty()) {
+            if (subInfo.length() > 0) subInfo.append("\n");
+            subInfo.append("📅 Event Date: ").append(eventDatetime);
+        }
+
+        if (subInfo.length() > 0) {
+            TextView tvSubInfo = new TextView(context);
+            tvSubInfo.setText(subInfo.toString());
+            tvSubInfo.setTextSize(12);
+            tvSubInfo.setTextColor(Color.parseColor("#6B7280"));
+            tvSubInfo.setPadding(0, 0, 0, 16);
+            layout.addView(tvSubInfo);
+        }
+
+        // Divider
+        android.view.View divider = new android.view.View(context);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(-1, 2));
+        divider.setBackgroundColor(Color.parseColor("#E5E7EB"));
+        layout.addView(divider);
+
+        // Full Message Body
+        TextView tvMsg = new TextView(context);
+        tvMsg.setText(message != null ? message : "");
+        tvMsg.setTextSize(14);
+        tvMsg.setTextColor(Color.parseColor("#374151"));
+        tvMsg.setLineSpacing(4f, 1.2f);
+        tvMsg.setPadding(0, 20, 0, 20);
+        layout.addView(tvMsg);
+
+        // Attachment Section if Present
+        if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
+            MaterialCardView attachCard = new MaterialCardView(context);
+            attachCard.setCardElevation(0f);
+            attachCard.setStrokeWidth(2);
+            attachCard.setStrokeColor(Color.parseColor("#CBD5E1"));
+            attachCard.setRadius(24f);
+            attachCard.setCardBackgroundColor(Color.parseColor("#F8FAFC"));
+
+            LinearLayout attachLayout = new LinearLayout(context);
+            attachLayout.setOrientation(LinearLayout.VERTICAL);
+            attachLayout.setPadding(24, 20, 24, 20);
+
+            TextView tvAttachTitle = new TextView(context);
+            String displayName = (attachmentName != null && !attachmentName.isEmpty()) ? attachmentName : "Attachment Document";
+            tvAttachTitle.setText("📄 Attached File: " + displayName);
+            tvAttachTitle.setTextSize(13);
+            tvAttachTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvAttachTitle.setTextColor(Color.parseColor("#1F2937"));
+            tvAttachTitle.setPadding(0, 0, 0, 12);
+
+            MaterialButton btnOpen = new MaterialButton(context);
+            btnOpen.setText("📥 View / Open Attachment");
+            btnOpen.setCornerRadius(20);
+            btnOpen.setBackgroundColor(Color.parseColor("#006C4C"));
+            btnOpen.setTextColor(Color.WHITE);
+            btnOpen.setTextSize(12);
+            btnOpen.setOnClickListener(v -> {
+                if (onAttachmentClick != null) onAttachmentClick.run();
+            });
+
+            attachLayout.addView(tvAttachTitle);
+            attachLayout.addView(btnOpen);
+            attachCard.addView(attachLayout);
+
+            LinearLayout.LayoutParams attachParams = new LinearLayout.LayoutParams(-1, -2);
+            attachParams.setMargins(0, 12, 0, 20);
+            attachCard.setLayoutParams(attachParams);
+
+            layout.addView(attachCard);
+        }
+
+        scroll.addView(layout);
+        builder.setView(scroll);
+
+        AlertDialog dialog = builder.create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        GradientDrawable dialogBg = new GradientDrawable();
+        dialogBg.setColor(Color.WHITE);
+        dialogBg.setCornerRadius(32f);
+        layout.setBackground(dialogBg);
 
         dialog.show();
     }

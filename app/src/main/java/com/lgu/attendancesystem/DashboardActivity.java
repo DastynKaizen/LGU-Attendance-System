@@ -23,11 +23,19 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.util.Log;
+import android.util.LruCache;
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.lgu.attendancesystem.model.Attendance;
 import com.lgu.attendancesystem.model.NotificationItem;
@@ -77,8 +85,19 @@ public class DashboardActivity extends AppCompatActivity {
     private static final int MODE_GALLERY = 3;
     private static final int MODE_MAP = 4;
     private int currentAdminMode = MODE_DIRECTORY;
+    private int currentTabToken = 0;
+    private String lastRenderedSignature = "";
+    private ScrollView mainScrollView = null;
+
+    private final LruCache<String, Bitmap> bitmapCache = new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 1024 / 8)) {
+        @Override
+        protected int sizeOf(String key, Bitmap bitmap) {
+            return bitmap.getByteCount() / 1024;
+        }
+    };
 
     private ExecutorService executorService = Executors.newFixedThreadPool(4);
+    private Handler mainHandler = new Handler(Looper.getMainLooper());
     private Handler autoRefreshHandler = new Handler(Looper.getMainLooper());
     private Runnable autoRefreshRunnable = new Runnable() {
         @Override
@@ -95,6 +114,23 @@ public class DashboardActivity extends AppCompatActivity {
 
         dbHelper = DatabaseHelper.getInstance(this);
         layoutContentContainer = findViewById(R.id.layoutContentContainer);
+        if (layoutContentContainer != null && layoutContentContainer.getParent() instanceof ScrollView) {
+            mainScrollView = (ScrollView) layoutContentContainer.getParent();
+        }
+
+        View bottomNav = findViewById(R.id.bottomNav);
+        if (bottomNav != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(bottomNav, (v, windowInsets) -> {
+                Insets navBarInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+                android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) v.getLayoutParams();
+                if (lp != null) {
+                    lp.bottomMargin = navBarInsets.bottom;
+                    v.setLayoutParams(lp);
+                }
+                return windowInsets;
+            });
+        }
+
         layoutTabs = findViewById(R.id.layoutTabs);
         btnTabEndorsed = findViewById(R.id.btnTabEndorsed);
         btnTabApproved = findViewById(R.id.btnTabApproved);
@@ -113,6 +149,37 @@ public class DashboardActivity extends AppCompatActivity {
             btnBell.setOnClickListener(v -> checkAndShowNotifications("HRMO Admin", badgeView, true));
         }
         checkAndShowNotifications("HRMO Admin", badgeView, false);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (currentViewBarangay != null) {
+                    currentViewBarangay = null;
+                    currentAdminMode = MODE_DIRECTORY;
+                    if (layoutTabs != null) layoutTabs.setVisibility(View.GONE);
+                    if (btnBackToBarangays != null) btnBackToBarangays.setVisibility(View.GONE);
+                    loadBarangayDirectory();
+                } else if (currentAdminMode != MODE_DIRECTORY) {
+                    currentAdminMode = MODE_DIRECTORY;
+                    if (layoutTabs != null) layoutTabs.setVisibility(View.GONE);
+                    if (btnBackToBarangays != null) btnBackToBarangays.setVisibility(View.GONE);
+                    loadBarangayDirectory();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
+
+        View btnHelp = findViewById(R.id.btnHelpDashboard);
+        if (btnHelp != null) {
+            btnHelp.setOnClickListener(v -> UiTourHelper.checkAndShowTour(DashboardActivity.this, "HRMO", true));
+        }
+        getWindow().getDecorView().post(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                UiTourHelper.checkAndShowTour(DashboardActivity.this, "HRMO", false);
+            }
+        });
 
         View navMemos = findViewById(R.id.navMemos);
         View navDirectory = findViewById(R.id.navDirectory);
@@ -147,27 +214,31 @@ public class DashboardActivity extends AppCompatActivity {
             });
         }
 
-        btnBackToBarangays.setOnClickListener(v -> {
-            TextView tvTitle = findViewById(R.id.tvTitle);
-            if (tvTitle != null) tvTitle.setText("Command Center");
-            currentViewBarangay = null;
-            currentAdminMode = MODE_DIRECTORY;
-            btnBackToBarangays.setVisibility(View.GONE);
-            layoutTabs.setVisibility(View.GONE);
-            loadBarangayDirectory();
-        });
+        if (btnBackToBarangays != null) {
+            btnBackToBarangays.setOnClickListener(v -> {
+                TextView tvTitle = findViewById(R.id.tvTitle);
+                if (tvTitle != null) tvTitle.setText("Command Center");
+                currentViewBarangay = null;
+                currentAdminMode = MODE_DIRECTORY;
+                btnBackToBarangays.setVisibility(View.GONE);
+                if (layoutTabs != null) layoutTabs.setVisibility(View.GONE);
+                loadBarangayDirectory();
+            });
+        }
 
-        btnTabEndorsed.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Endorsed"; setTabActive(btnTabEndorsed); loadLogs(currentStatusFilter); });
-        btnTabApproved.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Approved"; setTabActive(btnTabApproved); loadLogs(currentStatusFilter); });
-        btnTabRejected.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Rejected"; setTabActive(btnTabRejected); loadLogs(currentStatusFilter); });
-        btnTabTeam.setOnClickListener(v -> { currentAdminMode = MODE_TEAM; setTabActive(btnTabTeam); loadTeamRoster(); });
+        if (btnTabEndorsed != null) btnTabEndorsed.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Endorsed"; setTabActive(btnTabEndorsed); loadLogs(currentStatusFilter); });
+        if (btnTabApproved != null) btnTabApproved.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Approved"; setTabActive(btnTabApproved); loadLogs(currentStatusFilter); });
+        if (btnTabRejected != null) btnTabRejected.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Rejected"; setTabActive(btnTabRejected); loadLogs(currentStatusFilter); });
+        if (btnTabTeam != null) btnTabTeam.setOnClickListener(v -> { currentAdminMode = MODE_TEAM; setTabActive(btnTabTeam); loadTeamRoster(); });
 
-        btnLogout.setOnClickListener(v -> {
-            SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
-            sharedPreferences.edit().clear().apply();
-            startActivity(new Intent(DashboardActivity.this, MainActivity.class));
-            finish();
-        });
+        if (btnLogout != null) {
+            btnLogout.setOnClickListener(v -> {
+                SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
+                sharedPreferences.edit().clear().apply();
+                startActivity(new Intent(DashboardActivity.this, MainActivity.class));
+                finish();
+            });
+        }
     }
 
     @Override
@@ -227,20 +298,50 @@ public class DashboardActivity extends AppCompatActivity {
                             targetUserId = newUserId;
                         }
 
-                        dbHelper.upsertAttendanceWithDetails(att.getLogId(), targetUserId, att.getTimestamp(), att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getTimeOutPhotoUrl(), att.getStatus());
+                        String safeTimeIn = att.getTimestamp() != null ? att.getTimestamp() : "N/A";
+                        dbHelper.upsertAttendanceWithDetails(att.getLogId(), targetUserId, safeTimeIn, att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getTimeOutPhotoUrl(), att.getStatus());
                     }
                 }
-                refreshCurrentAdminUI();
+                refreshCurrentAdminUI(true);
             }
 
             @Override
             public void onFailure(Call<List<Attendance>> call, Throwable t) {
-                refreshCurrentAdminUI();
+                refreshCurrentAdminUI(true);
             }
         });
     }
 
     private void refreshCurrentAdminUI() {
+        refreshCurrentAdminUI(false);
+    }
+
+    private String computeDataSignature() {
+        try {
+            SQLiteDatabase db = dbHelper.getReadableDatabase();
+            try (Cursor c = db.rawQuery("SELECT COUNT(*), MAX(log_id), MAX(approval_timestamp) FROM ATTENDANCE", null)) {
+                if (c != null && c.moveToFirst()) {
+                    return c.getInt(0) + "_" + c.getLong(1) + "_" + c.getString(2) + "_" + currentAdminMode + "_" + (currentViewBarangay != null ? currentViewBarangay : "") + "_" + (currentStatusFilter != null ? currentStatusFilter : "");
+                }
+            }
+        } catch (Exception ignored) {}
+        return String.valueOf(System.currentTimeMillis());
+    }
+
+    private void refreshCurrentAdminUI(boolean isAutoPoll) {
+        if (isAutoPoll) {
+            if (currentAdminMode == MODE_GALLERY || currentAdminMode == MODE_MAP) {
+                return;
+            }
+            String newSig = computeDataSignature();
+            if (newSig.equals(lastRenderedSignature)) {
+                return;
+            }
+            lastRenderedSignature = newSig;
+        } else {
+            lastRenderedSignature = computeDataSignature();
+        }
+
         if (currentAdminMode == MODE_TEAM) {
             long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
             renderLocalTeamRoster(brgyId);
@@ -255,40 +356,193 @@ public class DashboardActivity extends AppCompatActivity {
         }
     }
 
-    private void updateCloudAttendanceStatus(int logId, String newStatus) {
-        dbHelper.updateAttendanceApproval(logId, newStatus);
+    private void updateCloudAttendanceStatus(long logId, long userId, String timeIn, String timeOut, String newStatus) {
+        updateCloudAttendanceStatus(logId, userId, timeIn, timeOut, newStatus, null, "HRMO");
+    }
+
+    private void updateCloudAttendanceStatus(long logId, long userId, String timeIn, String timeOut, String newStatus, String rejectionReason, String actionByRole) {
+        dbHelper.updateAttendanceApproval(logId, userId, timeOut, timeIn, newStatus, actionByRole, rejectionReason, null);
+
         Map<String, Object> updates = new HashMap<>();
-        updates.put("status", newStatus);
-        ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(new Callback<List<Attendance>>() {
-            @Override public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {}
-            @Override public void onFailure(Call<List<Attendance>> call, Throwable t) {}
+        updates.put("hrmo_approval", newStatus);
+        String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(new java.util.Date());
+        updates.put("approval_timestamp", now);
+        if (actionByRole != null && !actionByRole.isEmpty()) updates.put("action_by_role", actionByRole);
+        if (rejectionReason != null && !rejectionReason.isEmpty()) updates.put("rejection_reason", rejectionReason);
+
+        Callback<List<Attendance>> syncCallback = new Callback<List<Attendance>>() {
+            @Override
+            public void onResponse(@NonNull Call<List<Attendance>> call, @NonNull Response<List<Attendance>> response) {
+                if (response.isSuccessful()) {
+                    Log.d("DashboardActivity", "Cloud status updated successfully! Code: " + response.code());
+                } else {
+                    String err = "";
+                    try { if (response.errorBody() != null) err = response.errorBody().string(); } catch (Exception ignored) {}
+                    Log.e("DashboardActivity", "Cloud status update HTTP " + response.code() + ": " + err);
+                }
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<List<Attendance>> call, @NonNull Throwable t) {
+                Log.e("DashboardActivity", "Failed to update cloud attendance status", t);
+            }
+        };
+
+        if (logId > 0) {
+            ApiClient.getClient().updateAttendanceStatus("eq." + logId, updates).enqueue(syncCallback);
+            ApiClient.getClient().updateAttendanceLogById("eq." + logId, updates).enqueue(syncCallback);
+        }
+
+        if (userId > 0 && timeOut != null && !timeOut.trim().isEmpty()) {
+            ApiClient.getClient().updateAttendanceByTimeOut("eq." + userId, "eq." + timeOut.trim(), updates).enqueue(syncCallback);
+        }
+        if (userId > 0 && timeIn != null && !timeIn.trim().isEmpty() && !"N/A".equalsIgnoreCase(timeIn.trim())) {
+            ApiClient.getClient().updateAttendanceByTimeIn("eq." + userId, "eq." + timeIn.trim(), updates).enqueue(syncCallback);
+        }
+    }
+
+    private void showRejectionReasonDialog(long logId, long userId, String timeIn, String timeOut, String actorRole, Runnable onRejectedCallback) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("❌ Reject Shift Submission");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(48, 32, 48, 32);
+
+        TextView tvSubtitle = new TextView(this);
+        tvSubtitle.setText("Select or type the reason for rejecting this worker's shift submission:");
+        tvSubtitle.setTextSize(13);
+        tvSubtitle.setTextColor(Color.parseColor("#4B5563"));
+        tvSubtitle.setPadding(0, 0, 0, 16);
+        layout.addView(tvSubtitle);
+
+        final com.google.android.material.textfield.TextInputLayout tilReason = new com.google.android.material.textfield.TextInputLayout(this, null, com.google.android.material.R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox);
+        tilReason.setHint("Custom Rejection Reason");
+
+        final com.google.android.material.textfield.TextInputEditText etReason = new com.google.android.material.textfield.TextInputEditText(tilReason.getContext());
+        etReason.setTextSize(14);
+        etReason.setHint("e.g. Blurry photo, please retake...");
+        tilReason.addView(etReason);
+
+        com.google.android.material.chip.ChipGroup chipGroup = new com.google.android.material.chip.ChipGroup(this);
+        chipGroup.setSingleSelection(true);
+        chipGroup.setPadding(0, 0, 0, 16);
+
+        String[] quickReasons = {
+            "📷 Blurry Check-In Photo",
+            "📷 Blurry End Shift Photo",
+            "🌙 Unclear / Dark Photo",
+            "⚠️ Incomplete Shift Details"
+        };
+
+        for (String r : quickReasons) {
+            com.google.android.material.chip.Chip chip = new com.google.android.material.chip.Chip(this, null, com.google.android.material.R.style.Widget_MaterialComponents_Chip_Choice);
+            chip.setText(r);
+            chip.setTextSize(11f);
+            chip.setCheckable(true);
+            chip.setClickable(true);
+            chip.setOnClickListener(v -> etReason.setText(r.replaceAll("^[^\\w]+", "").trim()));
+            chipGroup.addView(chip);
+        }
+
+        layout.addView(chipGroup);
+        layout.addView(tilReason);
+
+        builder.setView(layout);
+        builder.setPositiveButton("REJECT LOG", (dialog, which) -> {
+            String typedReason = etReason.getText() != null ? etReason.getText().toString().trim() : "";
+            if (typedReason.isEmpty()) {
+                typedReason = "Shift proof photos or details rejected by " + actorRole;
+            }
+
+            updateCloudAttendanceStatus(logId, userId, timeIn, timeOut, "Rejected", typedReason, actorRole);
+            Toast.makeText(this, "Log Rejected!", Toast.LENGTH_SHORT).show();
+            if (onRejectedCallback != null) onRejectedCallback.run();
         });
+
+        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
+        builder.show();
     }
 
     private void loadImageAsync(String filePath, ImageView imageView, int reqSize) {
-        Handler mainHandler = new Handler(Looper.getMainLooper());
-        executorService.execute(() -> {
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(filePath, options);
-            int inSampleSize = 1;
-            if (options.outHeight > reqSize || options.outWidth > reqSize) {
-                final int halfHeight = options.outHeight / 2;
-                final int halfWidth = options.outWidth / 2;
-                while ((halfHeight / inSampleSize) >= reqSize && (halfWidth / inSampleSize) >= reqSize) {
-                    inSampleSize *= 2;
-                }
-            }
-            options.inJustDecodeBounds = false;
-            options.inSampleSize = inSampleSize;
-            Bitmap bitmap = BitmapFactory.decodeFile(filePath, options);
+        loadImageAsync(filePath, imageView, reqSize, reqSize);
+    }
 
+    private void loadImageAsync(String filePath, ImageView imageView, int reqWidth, int reqHeight) {
+        final int token = currentTabToken;
+        executorService.execute(() -> {
+            Bitmap bitmap = decodeSampledBitmap(filePath, reqWidth, reqHeight);
             mainHandler.post(() -> {
-                if (bitmap != null) {
+                if (token == currentTabToken && bitmap != null && imageView != null) {
                     imageView.setImageBitmap(bitmap);
                 }
             });
         });
+    }
+
+    private Bitmap decodeSampledBitmap(String photoSource, int reqWidth, int reqHeight) {
+        if (photoSource == null || photoSource.trim().isEmpty()) return null;
+
+        String cacheKey = photoSource + "_" + reqWidth + "x" + reqHeight;
+        Bitmap cached = bitmapCache.get(cacheKey);
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+
+        try {
+            Bitmap decoded = null;
+            if (photoSource.startsWith("data:image") || photoSource.length() > 500 && !photoSource.startsWith("/") && !photoSource.startsWith("http")) {
+                try {
+                    String cleanBase64 = photoSource.contains(",") ? photoSource.substring(photoSource.indexOf(",") + 1) : photoSource;
+                    byte[] bytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT);
+
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+
+                    options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight);
+                    options.inJustDecodeBounds = false;
+                    options.inPreferredConfig = Bitmap.Config.RGB_565;
+                    decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                } catch (Throwable ignored) {}
+            } else {
+                java.io.File file = new java.io.File(photoSource);
+                if (file.exists() && file.length() > 0) {
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+
+                    options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight);
+                    options.inJustDecodeBounds = false;
+                    options.inPreferredConfig = Bitmap.Config.RGB_565;
+                    decoded = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+                }
+            }
+
+            if (decoded != null) {
+                bitmapCache.put(cacheKey, decoded);
+            }
+            return decoded;
+        } catch (Throwable t) {
+            Log.e("DashboardActivity", "Error decoding sampled bitmap", t);
+            return null;
+        }
+    }
+
+    private static int calculateInSampleSize(BitmapFactory.Options options, int reqWidth, int reqHeight) {
+        final int height = options.outHeight;
+        final int width = options.outWidth;
+        int inSampleSize = 1;
+
+        if (height > reqHeight || width > reqWidth) {
+            final int halfHeight = height / 2;
+            final int halfWidth = width / 2;
+
+            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                inSampleSize *= 2;
+            }
+        }
+        return inSampleSize;
     }
 
     private void loadBarangayList() {
@@ -306,7 +560,8 @@ public class DashboardActivity extends AppCompatActivity {
     private String selectedAttachmentPath = null;
     private String selectedAttachmentName = null;
     private TextView tvSelectedAttachmentInfo = null;
-    private Button btnRemoveAttachment = null;
+    private View btnRemoveAttachment = null;
+    private com.google.android.material.chip.Chip chipAttachedFile = null;
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -338,6 +593,10 @@ public class DashboardActivity extends AppCompatActivity {
             selectedAttachmentPath = destFile.getAbsolutePath();
             selectedAttachmentName = fileName;
 
+            if (chipAttachedFile != null) {
+                chipAttachedFile.setText("📄 " + fileName);
+                chipAttachedFile.setVisibility(View.VISIBLE);
+            }
             if (tvSelectedAttachmentInfo != null) {
                 tvSelectedAttachmentInfo.setText("📎 " + fileName);
                 tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#006C4C"));
@@ -447,131 +706,236 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void showMemoDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Broadcast Announcement");
+        View dialogView = getLayoutInflater().inflate(R.layout.dialog_broadcast_announcement, null);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(dialogView)
+                .create();
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(40, 20, 40, 20);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
 
-        final EditText etTitle = new EditText(this);
-        etTitle.setHint("Announcement Title");
-        layout.addView(etTitle);
+        View btnCancelHeader = dialogView.findViewById(R.id.btnCancelHeader);
+        View btnCancel = dialogView.findViewById(R.id.btnCancel);
+        Button btnSubmitMemo = dialogView.findViewById(R.id.btnSubmitMemo);
 
-        final EditText etEventDate = new EditText(this);
-        etEventDate.setHint("Tap to select Event Date & Time");
-        etEventDate.setFocusable(false);
-        etEventDate.setClickable(true);
-        etEventDate.setOnClickListener(v -> {
-            final Calendar c = Calendar.getInstance();
-            int currentYear = c.get(Calendar.YEAR);
-            int currentMonth = c.get(Calendar.MONTH);
-            int currentDay = c.get(Calendar.DAY_OF_MONTH);
+        EditText etTitle = dialogView.findViewById(R.id.etMemoTitle);
+        EditText etEventDate = dialogView.findViewById(R.id.etMemoDateTime);
+        EditText etMessage = dialogView.findViewById(R.id.etMemoMessage);
 
-            DatePickerDialog datePickerDialog = new DatePickerDialog(DashboardActivity.this,
-                    (view, year, monthOfYear, dayOfMonth) -> {
-                        int currentHour = c.get(Calendar.HOUR_OF_DAY);
-                        int currentMinute = c.get(Calendar.MINUTE);
-                        TimePickerDialog timePickerDialog = new TimePickerDialog(DashboardActivity.this,
-                                (timeView, hourOfDay, minuteOfHour) -> {
-                                    Calendar selectedDateTime = Calendar.getInstance();
-                                    selectedDateTime.set(year, monthOfYear, dayOfMonth, hourOfDay, minuteOfHour);
-                                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
-                                    etEventDate.setText(sdf.format(selectedDateTime.getTime()));
-                                }, currentHour, currentMinute, false);
-                        timePickerDialog.show();
-                    }, currentYear, currentMonth, currentDay);
-            datePickerDialog.show();
-        });
-        layout.addView(etEventDate);
+        AutoCompleteTextView actvRole = dialogView.findViewById(R.id.actvTargetRole);
+        AutoCompleteTextView actvBarangay = dialogView.findViewById(R.id.actvTargetBarangay);
+        TextView badgeTargetReach = dialogView.findViewById(R.id.badgeTargetReach);
 
-        final EditText etMessage = new EditText(this);
-        etMessage.setHint("Detailed Message or Instructions...");
-        etMessage.setMinLines(3);
-        layout.addView(etMessage);
+        com.google.android.material.chip.ChipGroup chipGroupCategory = dialogView.findViewById(R.id.chipGroupCategory);
+        com.google.android.material.chip.Chip chipCritical = dialogView.findViewById(R.id.chipCritical);
+        com.google.android.material.chip.Chip chipGeneral = dialogView.findViewById(R.id.chipGeneral);
+        com.google.android.material.chip.Chip chipEvent = dialogView.findViewById(R.id.chipEvent);
+        com.google.android.material.chip.Chip chipAdvisory = dialogView.findViewById(R.id.chipAdvisory);
+        TextView tvSelectedCategoryBadge = dialogView.findViewById(R.id.tvSelectedCategoryBadge);
 
-        final AutoCompleteTextView actvRole = new AutoCompleteTextView(this);
-        actvRole.setHint("Target Audience");
-        ArrayAdapter<String> roleAdapter = new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, new String[]{"Everyone", "Coordinators Only"});
-        actvRole.setAdapter(roleAdapter);
-        actvRole.setThreshold(1);
-        layout.addView(actvRole);
+        Runnable updateChipStyles = () -> {
+            boolean isCritical = chipCritical != null && chipCritical.isChecked();
+            boolean isGeneral = chipGeneral != null && chipGeneral.isChecked();
+            boolean isEvent = chipEvent != null && chipEvent.isChecked();
+            boolean isAdvisory = chipAdvisory != null && chipAdvisory.isChecked();
 
-        final AutoCompleteTextView actvBarangay = new AutoCompleteTextView(this);
-        actvBarangay.setHint("Target Barangay (or 'ALL')");
-        ArrayAdapter<String> brgyAdapter = new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, barangayList);
-        actvBarangay.setAdapter(brgyAdapter);
-        actvBarangay.setThreshold(1);
-        layout.addView(actvBarangay);
+            if (chipCritical != null) {
+                chipCritical.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(isCritical ? Color.parseColor("#DC2626") : Color.parseColor("#FEE2E2")));
+                chipCritical.setTextColor(isCritical ? Color.WHITE : Color.parseColor("#DC2626"));
+                chipCritical.setChipStrokeWidth(isCritical ? 0 : 2);
+                chipCritical.setChipStrokeColor(android.content.res.ColorStateList.valueOf(Color.parseColor("#FCA5A5")));
+                if (chipCritical.getCheckedIcon() != null) chipCritical.getCheckedIcon().setTint(Color.WHITE);
+            }
+            if (chipGeneral != null) {
+                chipGeneral.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(isGeneral ? Color.parseColor("#006C4C") : Color.parseColor("#E8F5E9")));
+                chipGeneral.setTextColor(isGeneral ? Color.WHITE : Color.parseColor("#006C4C"));
+                chipGeneral.setChipStrokeWidth(isGeneral ? 0 : 2);
+                chipGeneral.setChipStrokeColor(android.content.res.ColorStateList.valueOf(Color.parseColor("#A7F3D0")));
+                if (chipGeneral.getCheckedIcon() != null) chipGeneral.getCheckedIcon().setTint(Color.WHITE);
+            }
+            if (chipEvent != null) {
+                chipEvent.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(isEvent ? Color.parseColor("#2563EB") : Color.parseColor("#DBEAFE")));
+                chipEvent.setTextColor(isEvent ? Color.WHITE : Color.parseColor("#2563EB"));
+                chipEvent.setChipStrokeWidth(isEvent ? 0 : 2);
+                chipEvent.setChipStrokeColor(android.content.res.ColorStateList.valueOf(Color.parseColor("#93C5FD")));
+                if (chipEvent.getCheckedIcon() != null) chipEvent.getCheckedIcon().setTint(Color.WHITE);
+            }
+            if (chipAdvisory != null) {
+                chipAdvisory.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(isAdvisory ? Color.parseColor("#D97706") : Color.parseColor("#FEF3C7")));
+                chipAdvisory.setTextColor(isAdvisory ? Color.WHITE : Color.parseColor("#D97706"));
+                chipAdvisory.setChipStrokeWidth(isAdvisory ? 0 : 2);
+                chipAdvisory.setChipStrokeColor(android.content.res.ColorStateList.valueOf(Color.parseColor("#FCD34D")));
+                if (chipAdvisory.getCheckedIcon() != null) chipAdvisory.getCheckedIcon().setTint(Color.WHITE);
+            }
 
-        // Attachment Section
+            if (tvSelectedCategoryBadge != null) {
+                if (isCritical) {
+                    tvSelectedCategoryBadge.setText("• Selected: CRITICAL / URGENT");
+                    tvSelectedCategoryBadge.setTextColor(Color.parseColor("#DC2626"));
+                } else if (isEvent) {
+                    tvSelectedCategoryBadge.setText("• Selected: EVENT / MEETING");
+                    tvSelectedCategoryBadge.setTextColor(Color.parseColor("#2563EB"));
+                } else if (isAdvisory) {
+                    tvSelectedCategoryBadge.setText("• Selected: ADVISORY");
+                    tvSelectedCategoryBadge.setTextColor(Color.parseColor("#D97706"));
+                } else {
+                    tvSelectedCategoryBadge.setText("• Selected: GENERAL MEMO");
+                    tvSelectedCategoryBadge.setTextColor(Color.parseColor("#006C4C"));
+                }
+            }
+        };
+
+        if (chipCritical != null) chipCritical.setOnClickListener(v -> updateChipStyles.run());
+        if (chipGeneral != null) chipGeneral.setOnClickListener(v -> updateChipStyles.run());
+        if (chipEvent != null) chipEvent.setOnClickListener(v -> updateChipStyles.run());
+        if (chipAdvisory != null) chipAdvisory.setOnClickListener(v -> updateChipStyles.run());
+        updateChipStyles.run();
+
+        chipAttachedFile = dialogView.findViewById(R.id.chipAttachedFile);
+        tvSelectedAttachmentInfo = dialogView.findViewById(R.id.tvSelectedAttachmentInfo);
+        btnRemoveAttachment = dialogView.findViewById(R.id.btnRemoveAttachment);
+        View btnAttach = dialogView.findViewById(R.id.btnAttachFile);
+
+        // Reset attachment state
         selectedAttachmentPath = null;
         selectedAttachmentName = null;
 
-        TextView lblAttachment = new TextView(this);
-        lblAttachment.setText("Document Attachment (Optional):");
-        lblAttachment.setTextSize(13);
-        lblAttachment.setTypeface(null, Typeface.BOLD);
-        lblAttachment.setPadding(0, 16, 0, 8);
-        layout.addView(lblAttachment);
+        // Target Audience Dropdown
+        String[] roles = {"All Personnel", "CFW Workers", "Watchmen", "Coordinators"};
+        ArrayAdapter<String> roleAdapter = new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, roles);
+        if (actvRole != null) {
+            actvRole.setAdapter(roleAdapter);
+            actvRole.setText("All Personnel", false);
+        }
 
-        LinearLayout layoutAttach = new LinearLayout(this);
-        layoutAttach.setOrientation(LinearLayout.HORIZONTAL);
-        layoutAttach.setGravity(Gravity.CENTER_VERTICAL);
+        // Target Barangay Dropdown & Dynamic Reach Counter
+        List<String> brgyOptions = new ArrayList<>();
+        brgyOptions.add("All 31 Barangays");
+        if (barangayList != null) {
+            for (String b : barangayList) {
+                if (!"ALL".equalsIgnoreCase(b)) {
+                    brgyOptions.add(b);
+                }
+            }
+        }
+        ArrayAdapter<String> brgyAdapter = new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, brgyOptions);
+        if (actvBarangay != null) {
+            actvBarangay.setAdapter(brgyAdapter);
+            actvBarangay.setText("All 31 Barangays", false);
+            actvBarangay.setOnItemClickListener((parent, view, position, id) -> {
+                String selected = brgyAdapter.getItem(position);
+                if (badgeTargetReach != null) {
+                    if (selected == null || selected.contains("All")) {
+                        badgeTargetReach.setText("✓ Reaching ~450 active personnel across Valencia City");
+                    } else {
+                        badgeTargetReach.setText("✓ Reaching active personnel in " + selected);
+                    }
+                }
+            });
+        }
 
-        Button btnAttach = new Button(this);
-        btnAttach.setText("📎 Attach File / Doc");
-        btnAttach.setTextSize(12);
+        // Event Date & Time Picker
+        if (etEventDate != null) {
+            etEventDate.setOnClickListener(v -> {
+                final Calendar c = Calendar.getInstance();
+                int currentYear = c.get(Calendar.YEAR);
+                int currentMonth = c.get(Calendar.MONTH);
+                int currentDay = c.get(Calendar.DAY_OF_MONTH);
 
-        tvSelectedAttachmentInfo = new TextView(this);
-        tvSelectedAttachmentInfo.setText("No document attached");
-        tvSelectedAttachmentInfo.setTextSize(12);
-        tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#6B7280"));
-        tvSelectedAttachmentInfo.setPadding(16, 0, 0, 0);
-        tvSelectedAttachmentInfo.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+                DatePickerDialog datePickerDialog = new DatePickerDialog(DashboardActivity.this,
+                        (view, year, monthOfYear, dayOfMonth) -> {
+                            int currentHour = c.get(Calendar.HOUR_OF_DAY);
+                            int currentMinute = c.get(Calendar.MINUTE);
+                            TimePickerDialog timePickerDialog = new TimePickerDialog(DashboardActivity.this,
+                                    (timeView, hourOfDay, minuteOfHour) -> {
+                                        Calendar selectedDateTime = Calendar.getInstance();
+                                        selectedDateTime.set(year, monthOfYear, dayOfMonth, hourOfDay, minuteOfHour);
+                                        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+                                        etEventDate.setText(sdf.format(selectedDateTime.getTime()));
+                                    }, currentHour, currentMinute, false);
+                            timePickerDialog.show();
+                        }, currentYear, currentMonth, currentDay);
+                datePickerDialog.show();
+            });
+        }
 
-        btnRemoveAttachment = new Button(this);
-        btnRemoveAttachment.setText("❌");
-        btnRemoveAttachment.setTextSize(12);
-        btnRemoveAttachment.setVisibility(View.GONE);
-        btnRemoveAttachment.setOnClickListener(v -> {
+        // Attachment Buttons & Chip
+        if (btnAttach != null) {
+            btnAttach.setOnClickListener(v -> {
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.setType("*/*");
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(Intent.createChooser(intent, "Select Attachment Document"), REQUEST_CODE_PICK_ATTACHMENT);
+            });
+        }
+
+        Runnable clearAttachment = () -> {
             selectedAttachmentPath = null;
             selectedAttachmentName = null;
-            tvSelectedAttachmentInfo.setText("No document attached");
-            tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#6B7280"));
-            btnRemoveAttachment.setVisibility(View.GONE);
-        });
+            if (chipAttachedFile != null) chipAttachedFile.setVisibility(View.GONE);
+            if (tvSelectedAttachmentInfo != null) {
+                tvSelectedAttachmentInfo.setText("No document attached");
+                tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#6B7280"));
+            }
+            if (btnRemoveAttachment != null) btnRemoveAttachment.setVisibility(View.GONE);
+        };
 
-        btnAttach.setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("*/*");
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(Intent.createChooser(intent, "Select Attachment Document"), REQUEST_CODE_PICK_ATTACHMENT);
-        });
+        if (btnRemoveAttachment != null) {
+            btnRemoveAttachment.setOnClickListener(v -> clearAttachment.run());
+        }
 
-        layoutAttach.addView(btnAttach);
-        layoutAttach.addView(tvSelectedAttachmentInfo);
-        layoutAttach.addView(btnRemoveAttachment);
-        layout.addView(layoutAttach);
+        if (chipAttachedFile != null) {
+            chipAttachedFile.setOnCloseIconClickListener(v -> clearAttachment.run());
+        }
 
-        builder.setView(layout);
+        // Dialog Dismiss Controls
+        if (btnCancelHeader != null) {
+            btnCancelHeader.setOnClickListener(v -> dialog.dismiss());
+        }
+        if (btnCancel != null) {
+            btnCancel.setOnClickListener(v -> dialog.dismiss());
+        }
 
-        builder.setPositiveButton("SEND BROADCAST", (dialog, which) -> {
-            String title = etTitle.getText().toString();
-            String eventDt = etEventDate.getText().toString();
-            String message = etMessage.getText().toString();
-            String roleInput = actvRole.getText().toString().trim();
-            String targetRole = roleInput.equals("Coordinators Only") ? "COORDINATORS" : "ALL";
-            String targetBrgy = actvBarangay.getText().toString().trim();
-            if (targetBrgy.isEmpty()) targetBrgy = "ALL";
+        // Submit Memo / Broadcast Action
+        if (btnSubmitMemo != null) {
+            btnSubmitMemo.setOnClickListener(v -> {
+                String title = etTitle != null ? etTitle.getText().toString().trim() : "";
+                String eventDt = etEventDate != null ? etEventDate.getText().toString().trim() : "";
+                String message = etMessage != null ? etMessage.getText().toString().trim() : "";
 
-            dbHelper.insertMemo(title, message, targetBrgy, targetRole, eventDt, selectedAttachmentPath, selectedAttachmentName);
-            selectedAttachmentPath = null;
-            selectedAttachmentName = null;
-            Toast.makeText(this, "📢 Broadcast Sent to Database!", Toast.LENGTH_SHORT).show();
-        });
-        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
-        builder.show();
+                if (title.isEmpty() || message.isEmpty()) {
+                    Toast.makeText(this, "Please enter Announcement Title and Detailed Message!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                String roleInput = actvRole != null ? actvRole.getText().toString().trim() : "All Personnel";
+                String targetRole = "ALL";
+                if (roleInput.contains("Coordinators")) targetRole = "COORDINATORS";
+                else if (roleInput.contains("CFW")) targetRole = "CFW_WORKER";
+                else if (roleInput.contains("Watchmen")) targetRole = "WATCHMAN";
+
+                String targetBrgy = actvBarangay != null ? actvBarangay.getText().toString().trim() : "ALL";
+                if (targetBrgy.contains("All") || targetBrgy.isEmpty()) targetBrgy = "ALL";
+
+                // Category Prefix
+                String categoryPrefix = "[GENERAL] ";
+                if (chipCritical != null && chipCritical.isChecked()) categoryPrefix = "[URGENT] ";
+                else if (chipEvent != null && chipEvent.isChecked()) categoryPrefix = "[EVENT] ";
+                else if (chipAdvisory != null && chipAdvisory.isChecked()) categoryPrefix = "[ADVISORY] ";
+
+                String fullTitle = categoryPrefix + title;
+
+                dbHelper.insertMemo(fullTitle, message, targetBrgy, targetRole, eventDt, selectedAttachmentPath, selectedAttachmentName);
+                selectedAttachmentPath = null;
+                selectedAttachmentName = null;
+
+                Toast.makeText(this, "📢 Broadcast Sent to Personnel!", Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+            });
+        }
+
+        dialog.show();
     }
 
     private void setTabActive(Button activeBtn) {
@@ -651,6 +1015,7 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void loadBarangayDirectory() {
+        currentTabToken++;
         layoutContentContainer.removeAllViews();
 
         Map<String, Integer> counts = new HashMap<>();
@@ -718,6 +1083,7 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void loadLogs(String statusFilter) {
+        currentTabToken++;
         layoutContentContainer.removeAllViews();
 
         long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
@@ -736,6 +1102,7 @@ public class DashboardActivity extends AppCompatActivity {
 
         do {
             long logId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+            long cardUserId = cursor.getColumnIndex("user_id") != -1 ? cursor.getLong(cursor.getColumnIndexOrThrow("user_id")) : -1;
             String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
             String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
             String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
@@ -881,8 +1248,13 @@ public class DashboardActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams bp1 = new LinearLayout.LayoutParams(0, 120, 1f);
                 bp1.setMargins(0, 0, 12, 0);
                 btnApprove.setLayoutParams(bp1);
+                final long currentLogId = logId;
+                final long currentUserId = cardUserId;
+                final String currentLogTimeIn = timeIn;
+                final String currentLogTimeOut = timeOut;
+
                 btnApprove.setOnClickListener(v -> {
-                    updateCloudAttendanceStatus((int) logId, "Approved");
+                    updateCloudAttendanceStatus(currentLogId, currentUserId, currentLogTimeIn, currentLogTimeOut, "Approved");
                     Toast.makeText(this, "Log Approved!", Toast.LENGTH_SHORT).show();
                     loadLogs(statusFilter);
                 });
@@ -898,9 +1270,7 @@ public class DashboardActivity extends AppCompatActivity {
                 bp2.setMargins(12, 0, 0, 0);
                 btnReject.setLayoutParams(bp2);
                 btnReject.setOnClickListener(v -> {
-                    updateCloudAttendanceStatus((int) logId, "Rejected");
-                    Toast.makeText(this, "Log Rejected!", Toast.LENGTH_SHORT).show();
-                    loadLogs(statusFilter);
+                    showRejectionReasonDialog(currentLogId, currentUserId, currentLogTimeIn, currentLogTimeOut, "HRMO", () -> loadLogs(statusFilter));
                 });
 
                 actionLayout.addView(btnApprove);
@@ -931,6 +1301,7 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void loadTeamRoster() {
+        currentTabToken++;
         layoutContentContainer.removeAllViews();
         long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
 
@@ -1263,125 +1634,217 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void loadGalleryView() {
+        final int token = ++currentTabToken;
+
         TextView tvTitle = findViewById(R.id.tvTitle);
         if (tvTitle != null) tvTitle.setText("Photo Gallery");
         btnBackToBarangays.setVisibility(View.VISIBLE);
         layoutTabs.setVisibility(View.GONE);
         layoutContentContainer.removeAllViews();
 
-        Cursor cursor = dbHelper.getAllAttendance();
-        if (cursor == null || !cursor.moveToFirst()) {
-            if (cursor != null) cursor.close();
-            TextView emptyText = new TextView(this);
-            emptyText.setText("No photos found.");
-            emptyText.setPadding(0, 32, 0, 0);
-            layoutContentContainer.addView(emptyText);
-            return;
-        }
+        ProgressBar progressBar = new ProgressBar(this);
+        LinearLayout.LayoutParams pbParams = new LinearLayout.LayoutParams(-2, -2);
+        pbParams.gravity = Gravity.CENTER_HORIZONTAL;
+        pbParams.setMargins(0, 48, 0, 0);
+        progressBar.setLayoutParams(pbParams);
+        layoutContentContainer.addView(progressBar);
 
-        do {
-            String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
-            if (photoPath == null || photoPath.isEmpty()) continue;
+        TextView loadingText = new TextView(this);
+        loadingText.setText("Loading gallery photos...");
+        loadingText.setTextSize(14);
+        loadingText.setTextColor(Color.parseColor("#6B7280"));
+        loadingText.setGravity(Gravity.CENTER);
+        loadingText.setPadding(0, 16, 0, 0);
+        layoutContentContainer.addView(loadingText);
 
-            String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
-            String barangay = cursor.getString(cursor.getColumnIndexOrThrow("barangay_name"));
-            String timestamp = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+        executorService.execute(() -> {
+            List<GalleryItem> items = new ArrayList<>();
+            Cursor cursor = dbHelper.getAllAttendance();
+            if (cursor != null) {
+                try {
+                    while (cursor.moveToNext()) {
+                        String photoPath = cursor.getString(cursor.getColumnIndexOrThrow("photo_path"));
+                        String timeOutPhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("time_out_photo_path"));
+                        String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+                        String barangay = cursor.getString(cursor.getColumnIndexOrThrow("barangay_name"));
+                        String timeIn = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+                        String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
 
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(40, 40, 40, 40);
-
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(Color.WHITE);
-            cardBg.setCornerRadius(48f);
-            cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
-            card.setBackground(cardBg);
-
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.setMargins(16, 16, 16, 32);
-            card.setLayoutParams(params);
-
-            TextView txtDetails = new TextView(this);
-            txtDetails.setText("👤 " + name + "\n📍 " + barangay + "\n⏰ " + timestamp);
-            txtDetails.setTextSize(14);
-            txtDetails.setTextColor(Color.parseColor("#111827"));
-            txtDetails.setTypeface(null, Typeface.BOLD);
-            card.addView(txtDetails);
-
-            ImageView imgPhoto = new ImageView(this);
-            LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(-1, 600);
-            imgParams.setMargins(0, 32, 0, 0);
-            imgPhoto.setLayoutParams(imgParams);
-            imgPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
-
-            if (photoPath.startsWith("http")) {
-                Picasso.get().load(photoPath).placeholder(android.R.drawable.ic_menu_camera).into(imgPhoto);
-            } else {
-                File imgFile = new File(photoPath);
-                if (imgFile.exists()) {
-                    loadImageAsync(imgFile.getAbsolutePath(), imgPhoto, 600);
+                        if (photoPath != null && !photoPath.trim().isEmpty()) {
+                            items.add(new GalleryItem(name, barangay, "Check-In: " + (timeIn != null ? timeIn : "N/A"), photoPath));
+                        }
+                        if (timeOutPhotoPath != null && !timeOutPhotoPath.trim().isEmpty()) {
+                            items.add(new GalleryItem(name, barangay, "End Shift: " + (timeOut != null ? timeOut : "N/A"), timeOutPhotoPath));
+                        }
+                    }
+                } finally {
+                    cursor.close();
                 }
             }
-            imgPhoto.setOnClickListener(v -> showFullScreenImageDialog(photoPath));
-            card.addView(imgPhoto);
 
-            layoutContentContainer.addView(card);
-        } while (cursor.moveToNext());
+            mainHandler.post(() -> {
+                if (token != currentTabToken) return;
 
-        cursor.close();
+                layoutContentContainer.removeAllViews();
+                if (items.isEmpty()) {
+                    TextView emptyText = new TextView(DashboardActivity.this);
+                    emptyText.setText("No photos found.");
+                    emptyText.setTextSize(14);
+                    emptyText.setTextColor(Color.parseColor("#6B7280"));
+                    emptyText.setPadding(0, 32, 0, 0);
+                    layoutContentContainer.addView(emptyText);
+                    return;
+                }
+
+                for (GalleryItem item : items) {
+                    LinearLayout card = new LinearLayout(DashboardActivity.this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(32, 32, 32, 32);
+
+                    GradientDrawable cardBg = new GradientDrawable();
+                    cardBg.setColor(Color.WHITE);
+                    cardBg.setCornerRadius(24f);
+                    cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
+                    card.setBackground(cardBg);
+
+                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+                    params.setMargins(0, 0, 0, 24);
+                    card.setLayoutParams(params);
+
+                    TextView txtDetails = new TextView(DashboardActivity.this);
+                    txtDetails.setText("👤 " + item.name + "\n📍 " + item.barangay + "\n⏰ " + item.timestamp);
+                    txtDetails.setTextSize(14);
+                    txtDetails.setTextColor(Color.parseColor("#111827"));
+                    txtDetails.setTypeface(null, Typeface.BOLD);
+                    card.addView(txtDetails);
+
+                    ImageView imgPhoto = new ImageView(DashboardActivity.this);
+                    LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(-1, 500);
+                    imgParams.setMargins(0, 24, 0, 0);
+                    imgPhoto.setLayoutParams(imgParams);
+                    imgPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+                    if (item.photoPath.startsWith("http")) {
+                        Picasso.get().load(item.photoPath).placeholder(android.R.drawable.ic_menu_camera).into(imgPhoto);
+                    } else {
+                        loadImageAsync(item.photoPath, imgPhoto, 600, 400);
+                    }
+                    imgPhoto.setOnClickListener(v -> showFullScreenImageDialog(item.photoPath));
+                    card.addView(imgPhoto);
+
+                    layoutContentContainer.addView(card);
+                }
+            });
+        });
+    }
+
+    private static class GalleryItem {
+        String name;
+        String barangay;
+        String timestamp;
+        String photoPath;
+
+        GalleryItem(String name, String barangay, String timestamp, String photoPath) {
+            this.name = name != null ? name : "Worker";
+            this.barangay = barangay != null ? barangay : "Valencia City";
+            this.timestamp = timestamp;
+            this.photoPath = photoPath;
+        }
     }
 
     private void loadLocationsView() {
+        final int token = ++currentTabToken;
+
         TextView tvTitle = findViewById(R.id.tvTitle);
         if (tvTitle != null) tvTitle.setText("GPS Tracking");
         btnBackToBarangays.setVisibility(View.VISIBLE);
         layoutTabs.setVisibility(View.GONE);
         layoutContentContainer.removeAllViews();
 
-        Cursor cursor = dbHelper.getAllAttendance();
-        if (cursor == null || !cursor.moveToFirst()) {
-            if (cursor != null) cursor.close();
-            TextView emptyText = new TextView(this);
-            emptyText.setText("No locations found.");
-            emptyText.setPadding(0, 32, 0, 0);
-            layoutContentContainer.addView(emptyText);
-            return;
+        ProgressBar progressBar = new ProgressBar(this);
+        LinearLayout.LayoutParams pbParams = new LinearLayout.LayoutParams(-2, -2);
+        pbParams.gravity = Gravity.CENTER_HORIZONTAL;
+        pbParams.setMargins(0, 48, 0, 0);
+        progressBar.setLayoutParams(pbParams);
+        layoutContentContainer.addView(progressBar);
+
+        executorService.execute(() -> {
+            List<LocationItem> items = new ArrayList<>();
+            Cursor cursor = dbHelper.getAllAttendance();
+            if (cursor != null) {
+                try {
+                    while (cursor.moveToNext()) {
+                        String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
+                        String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+                        String barangay = cursor.getString(cursor.getColumnIndexOrThrow("barangay_name"));
+                        String timestamp = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
+
+                        if (gps != null && !gps.trim().isEmpty()) {
+                            items.add(new LocationItem(name, barangay, timestamp, gps));
+                        }
+                    }
+                } finally {
+                    cursor.close();
+                }
+            }
+
+            mainHandler.post(() -> {
+                if (token != currentTabToken) return;
+
+                layoutContentContainer.removeAllViews();
+                if (items.isEmpty()) {
+                    TextView emptyText = new TextView(DashboardActivity.this);
+                    emptyText.setText("No locations found.");
+                    emptyText.setTextSize(14);
+                    emptyText.setTextColor(Color.parseColor("#6B7280"));
+                    emptyText.setPadding(0, 32, 0, 0);
+                    layoutContentContainer.addView(emptyText);
+                    return;
+                }
+
+                for (LocationItem item : items) {
+                    LinearLayout card = new LinearLayout(DashboardActivity.this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(32, 32, 32, 32);
+
+                    GradientDrawable cardBg = new GradientDrawable();
+                    cardBg.setColor(Color.WHITE);
+                    cardBg.setCornerRadius(24f);
+                    cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
+                    card.setBackground(cardBg);
+
+                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+                    params.setMargins(0, 0, 0, 16);
+                    card.setLayoutParams(params);
+
+                    String cleanGps = GpsLocationHelper.cleanLocationString(item.gps);
+                    String formattedSite = cleanGps.startsWith("📍") ? cleanGps : "📍 " + cleanGps;
+
+                    TextView tv = new TextView(DashboardActivity.this);
+                    tv.setText("👤 " + item.name + " (" + item.barangay + ")\n" + formattedSite + "\n⏰ Time: " + (item.timestamp != null ? item.timestamp : "N/A"));
+                    tv.setTextSize(14);
+                    tv.setTextColor(Color.parseColor("#111827"));
+                    tv.setTypeface(null, Typeface.BOLD);
+                    card.addView(tv);
+
+                    layoutContentContainer.addView(card);
+                }
+            });
+        });
+    }
+
+    private static class LocationItem {
+        String name;
+        String barangay;
+        String timestamp;
+        String gps;
+
+        LocationItem(String name, String barangay, String timestamp, String gps) {
+            this.name = name != null ? name : "Worker";
+            this.barangay = barangay != null ? barangay : "Valencia City";
+            this.timestamp = timestamp;
+            this.gps = gps;
         }
-
-        do {
-            String gps = cursor.getString(cursor.getColumnIndexOrThrow("gps_location"));
-            String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
-            String barangay = cursor.getString(cursor.getColumnIndexOrThrow("barangay_name"));
-            String timestamp = cursor.getString(cursor.getColumnIndexOrThrow("time_in"));
-
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(32, 32, 32, 32);
-
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(Color.WHITE);
-            cardBg.setCornerRadius(32f);
-            cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
-            card.setBackground(cardBg);
-
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.setMargins(16, 16, 16, 16);
-            card.setLayoutParams(params);
-
-            String cleanGps = GpsLocationHelper.cleanLocationString(gps);
-            String formattedSite = cleanGps.startsWith("📍") ? cleanGps : "📍 " + cleanGps;
-
-            TextView tv = new TextView(this);
-            tv.setText("👤 " + name + " (" + barangay + ")\n" + formattedSite + "\n⏰ Time: " + timestamp);
-            tv.setTextSize(14);
-            tv.setTextColor(Color.parseColor("#111827"));
-            tv.setTypeface(null, Typeface.BOLD);
-            card.addView(tv);
-
-            layoutContentContainer.addView(card);
-        } while (cursor.moveToNext());
-
-        cursor.close();
     }
 
     private void showFullScreenImageDialog(String photoUrlOrPath) {

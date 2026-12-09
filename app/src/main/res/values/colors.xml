@@ -4,28 +4,33 @@
     <color name="white">#FFFFFFFF</color>
 
     <!-- Brand Palette -->
-    <color name="primary">#1B5E20</color>
-    <color name="primary_dark">#003300</color>
+    <color name="primary">#006C4C</color>
+    <color name="primary_dark">#004D36</color>
     <color name="primary_light">#E8F5E9</color>
     <color name="secondary">#006C4C</color>
     <color name="secondary_light">#E8F5E9</color>
     <color name="accent_orange">#F57C00</color>
-    <color name="accent_red">#D32F2F</color>
+    <color name="accent_red">#DC2626</color>
 
     <!-- Surface & Background -->
-    <color name="app_background">#F8F9FA</color>
+    <color name="bg_screen">#F4F7F6</color>
+    <color name="surface">#FFFFFF</color>
     <color name="card_surface">#FFFFFF</color>
+    <color name="app_background">#F4F7F6</color>
     <color name="input_background">#F1F3F4</color>
     <color name="input_stroke">#DADCE0</color>
+    <color name="border_subtle">#E5E7EB</color>
+    <color name="danger">#DC2626</color>
 
     <!-- Text Colors -->
-    <color name="text_primary">#202124</color>
-    <color name="text_secondary">#5F6368</color>
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#6B7280</color>
+    <color name="text_muted">#9CA3AF</color>
     <color name="text_hint">#9AA0A6</color>
 
     <!-- LGU Legacy Theme Mapping -->
-    <color name="theme_green">#1B5E20</color>
-    <color name="theme_red">#D32F2F</color>
+    <color name="theme_green">#006C4C</color>
+    <color name="theme_red">#DC2626</color>
     <color name="theme_white">#FFFFFF</color>
-    <color name="theme_background">#F8F9FA</color>
+    <color name="theme_background">#F4F7F6</color>
 </resources>

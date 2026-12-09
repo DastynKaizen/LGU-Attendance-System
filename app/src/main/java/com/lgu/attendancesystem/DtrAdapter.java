@@ -12,9 +12,9 @@ import java.util.List;
 
 public class DtrAdapter extends RecyclerView.Adapter<DtrAdapter.DtrViewHolder> {
 
-    private List<DtrRecord> dtrList;
-    private List<String> workerNames;
-    private OnEndorseClickListener listener;
+    private final List<DtrRecord> dtrList;
+    private final List<String> workerNames;
+    private final OnEndorseClickListener listener;
 
     public interface OnEndorseClickListener {
         void onEndorseClick(DtrRecord record, int position);
@@ -39,8 +39,11 @@ public class DtrAdapter extends RecyclerView.Adapter<DtrAdapter.DtrViewHolder> {
         String name = workerNames.get(position);
 
         holder.tvWorkerName.setText(name);
-        holder.tvPeriod.setText("Period: " + record.getPeriodStart() + " to " + record.getPeriodEnd());
-        holder.tvTotalHours.setText("Total Hours: " + record.getTotalHoursRendered());
+        String periodText = "Period: " + record.getPeriodStart() + " to " + record.getPeriodEnd();
+        holder.tvPeriod.setText(periodText);
+
+        String hoursText = "Total Hours: " + record.getTotalHoursRendered();
+        holder.tvTotalHours.setText(hoursText);
 
         holder.btnEndorse.setOnClickListener(v -> {
             if (listener != null) listener.onEndorseClick(record, position);
@@ -58,7 +61,7 @@ public class DtrAdapter extends RecyclerView.Adapter<DtrAdapter.DtrViewHolder> {
         notifyItemRemoved(position);
     }
 
-    static class DtrViewHolder extends RecyclerView.ViewHolder {
+    public static class DtrViewHolder extends RecyclerView.ViewHolder {
         TextView tvWorkerName, tvPeriod, tvTotalHours;
         Button btnEndorse;
 

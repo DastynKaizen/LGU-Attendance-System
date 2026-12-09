@@ -11,12 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.location.Address;
-import android.location.Geocoder;
-import android.location.Location;
-import android.location.LocationManager;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.util.Log;
@@ -38,16 +33,15 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.FileProvider;
 
 import com.lgu.attendancesystem.model.NotificationItem;
 import com.squareup.picasso.Picasso;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -59,10 +53,10 @@ public class CfwActivity extends AppCompatActivity {
     private DatabaseHelper dbHelper;
     private int loggedInUserId;
     private String workerBarangayName = "";
-    private Location lastLocation = null;
 
     private LinearLayout layoutCfwContent;
     private Button btnTabShifts, btnTabMemos, btnCheckIn;
+    private boolean isMemosTabActive = false;
 
     private static final int CAMERA_START_CODE = 201;
     private static final int CAMERA_RESUBMIT_CODE = 203;
@@ -73,7 +67,6 @@ public class CfwActivity extends AppCompatActivity {
     private File currentCameraPhotoFile;
 
     @Override
-    @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_cfw);
@@ -104,7 +97,6 @@ public class CfwActivity extends AppCompatActivity {
         }
 
         fetchWorkerBarangay();
-        fetchLastKnownLocation();
 
         View btnBell = findViewById(R.id.btnNotificationBellCfw);
         View badgeView = findViewById(R.id.badgeNotificationCfw);
@@ -112,58 +104,92 @@ public class CfwActivity extends AppCompatActivity {
             btnBell.setOnClickListener(v -> checkAndShowNotifications("CFW Worker", badgeView, true));
         }
 
+        View btnHelp = findViewById(R.id.btnHelpCfw);
+        if (btnHelp != null) {
+            btnHelp.setOnClickListener(v -> UiTourHelper.checkAndShowTour(CfwActivity.this, "CFW", true));
+        }
+
         loadCleanTray();
         updateShiftButtonState();
         checkAndShowNotifications("CFW Worker", badgeView, false);
-
-        btnTabShifts.setOnClickListener(v -> {
-            setTabActive(btnTabShifts, btnTabMemos);
-            loadCleanTray();
+        getWindow().getDecorView().post(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                UiTourHelper.checkAndShowTour(CfwActivity.this, "CFW", false);
+            }
         });
 
-        btnTabMemos.setOnClickListener(v -> {
-            setTabActive(btnTabMemos, btnTabShifts);
-            loadMemos();
-        });
-
-        btnCheckIn.setOnClickListener(v -> {
-            Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
-            if (cursor != null && cursor.moveToFirst()) {
-                String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
-                String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
-                cursor.close();
-
-                if (timeOut == null || timeOut.isEmpty()) {
-                    if (!"Approved".equalsIgnoreCase(approval)) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("🔒 HRMO Approval Required")
-                                .setMessage("Your initial Check-In shift is currently awaiting HRMO Admin approval. You cannot complete End Shift until HRMO Admin officially approves your start shift!")
-                                .setPositiveButton("OK", null)
-                                .show();
-                        return;
-                    }
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (isMemosTabActive) {
+                    isMemosTabActive = false;
+                    setTabActive(btnTabShifts, btnTabMemos);
+                    loadCleanTray();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
                 }
-            } else {
-                if (cursor != null) cursor.close();
-            }
-
-            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
-                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{
-                        Manifest.permission.CAMERA,
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                }, CAMERA_START_CODE);
-            } else {
-                launchHighResCamera(CAMERA_START_CODE);
             }
         });
 
-        btnLogout.setOnClickListener(v -> {
-            sharedPreferences.edit().clear().apply();
-            startActivity(new Intent(CfwActivity.this, MainActivity.class));
-            finish();
-        });
+        if (btnTabShifts != null) {
+            btnTabShifts.setOnClickListener(v -> {
+                isMemosTabActive = false;
+                setTabActive(btnTabShifts, btnTabMemos);
+                loadCleanTray();
+            });
+        }
+
+        if (btnTabMemos != null) {
+            btnTabMemos.setOnClickListener(v -> {
+                isMemosTabActive = true;
+                setTabActive(btnTabMemos, btnTabShifts);
+                loadMemos();
+            });
+        }
+
+        if (btnCheckIn != null) {
+            btnCheckIn.setOnClickListener(v -> {
+                Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+                if (cursor != null && cursor.moveToFirst()) {
+                    String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                    String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                    cursor.close();
+
+                    if (timeOut == null || timeOut.isEmpty()) {
+                        if (!"Approved".equalsIgnoreCase(approval)) {
+                            new AlertDialog.Builder(this)
+                                    .setTitle("🔒 HRMO Approval Required")
+                                    .setMessage("Your initial Check-In shift is currently awaiting HRMO Admin approval. You cannot complete End Shift until HRMO Admin officially approves your start shift!")
+                                    .setPositiveButton("OK", null)
+                                    .show();
+                            return;
+                        }
+                    }
+                } else {
+                    if (cursor != null) cursor.close();
+                }
+
+                if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{
+                            Manifest.permission.CAMERA,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                    }, CAMERA_START_CODE);
+                } else {
+                    launchHighResCamera(CAMERA_START_CODE);
+                }
+            });
+        }
+
+        if (btnLogout != null) {
+            btnLogout.setOnClickListener(v -> {
+                sharedPreferences.edit().clear().apply();
+                startActivity(new Intent(CfwActivity.this, MainActivity.class));
+                finish();
+            });
+        }
     }
 
     private void launchHighResCamera(int requestCode) {
@@ -249,12 +275,7 @@ public class CfwActivity extends AppCompatActivity {
         }
 
         try {
-            Uri fileUri;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                fileUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
-            } else {
-                fileUri = Uri.fromFile(file);
-            }
+            Uri fileUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
 
             String extension = MimeTypeMap.getFileExtensionFromUrl(Uri.fromFile(file).toString());
             String mimeType = null;
@@ -278,7 +299,12 @@ public class CfwActivity extends AppCompatActivity {
 
         try {
             File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            if (downloadsDir != null && !downloadsDir.exists()) downloadsDir.mkdirs();
+            if (downloadsDir != null && !downloadsDir.exists()) {
+                boolean created = downloadsDir.mkdirs();
+                if (!created) {
+                    Log.w("CfwActivity", "Could not create downloads directory");
+                }
+            }
 
             String saveName = (fileName != null && !fileName.isEmpty()) ? fileName : file.getName();
             File destFile = new File(downloadsDir, saveName);
@@ -347,6 +373,23 @@ public class CfwActivity extends AppCompatActivity {
             tvMsg.setPadding(0, 16, 0, 0);
             tvMsg.setTextColor(Color.parseColor("#4B5563"));
             card.addView(tvMsg);
+
+            int targetBrgyIdx = cursor.getColumnIndex("target_barangay");
+            int targetRoleIdx = cursor.getColumnIndex("target_role");
+            String targetBrgy = targetBrgyIdx != -1 ? cursor.getString(targetBrgyIdx) : null;
+            String targetRole = targetRoleIdx != -1 ? cursor.getString(targetRoleIdx) : null;
+
+            final String fTitle = title;
+            final String fMsg = message;
+            final String fEventDate = eventDate;
+            final String fBrgy = targetBrgy;
+            final String fRole = targetRole;
+            final String fAttachPath = attachmentPath;
+            final String fAttachName = attachmentName;
+
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> NotificationHelper.showMemoDetailDialog(this, fTitle, fMsg, fEventDate, fBrgy, fRole, fAttachPath, fAttachName, () -> openOrDownloadFile(fAttachPath, fAttachName)));
 
             if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
                 LinearLayout attachmentBox = new LinearLayout(this);
@@ -477,6 +520,11 @@ public class CfwActivity extends AppCompatActivity {
             String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
             if (approval == null) approval = "Pending Coordinator";
 
+            int reasonIdx = cursor.getColumnIndex("rejection_reason");
+            int roleIdx = cursor.getColumnIndex("action_by_role");
+            String rejectionReason = reasonIdx != -1 ? cursor.getString(reasonIdx) : null;
+            String actionByRole = roleIdx != -1 ? cursor.getString(roleIdx) : null;
+
             if ("APPROVED".equalsIgnoreCase(currentStatusFilter) && !"Approved".equalsIgnoreCase(approval)) {
                 continue;
             }
@@ -594,6 +642,38 @@ public class CfwActivity extends AppCompatActivity {
             }
 
             if ("Rejected".equalsIgnoreCase(approval)) {
+                LinearLayout reasonBox = new LinearLayout(this);
+                reasonBox.setOrientation(LinearLayout.VERTICAL);
+                reasonBox.setPadding(24, 20, 24, 20);
+
+                GradientDrawable reasonBg = new GradientDrawable();
+                reasonBg.setColor(Color.parseColor("#FEE2E2"));
+                reasonBg.setCornerRadius(20f);
+                reasonBg.setStroke(2, Color.parseColor("#FCA5A5"));
+                reasonBox.setBackground(reasonBg);
+
+                LinearLayout.LayoutParams reasonParams = new LinearLayout.LayoutParams(-1, -2);
+                reasonParams.setMargins(0, 16, 0, 0);
+                reasonBox.setLayoutParams(reasonParams);
+
+                TextView tvReasonHeader = new TextView(this);
+                String actor = (actionByRole != null && !actionByRole.isEmpty()) ? actionByRole.toUpperCase(Locale.ROOT) : "COORDINATOR / HRMO";
+                tvReasonHeader.setText("❌ REJECTED BY " + actor);
+                tvReasonHeader.setTextSize(12);
+                tvReasonHeader.setTypeface(null, android.graphics.Typeface.BOLD);
+                tvReasonHeader.setTextColor(Color.parseColor("#DC2626"));
+
+                TextView tvReasonBody = new TextView(this);
+                String displayReason = (rejectionReason != null && !rejectionReason.trim().isEmpty()) ? rejectionReason : "Shift proof photo or details rejected. Please retake photo.";
+                tvReasonBody.setText("⚠️ Reason: " + displayReason);
+                tvReasonBody.setTextSize(13);
+                tvReasonBody.setTextColor(Color.parseColor("#991B1B"));
+                tvReasonBody.setPadding(0, 4, 0, 0);
+
+                reasonBox.addView(tvReasonHeader);
+                reasonBox.addView(tvReasonBody);
+                card.addView(reasonBox);
+
                 LinearLayout actionLayout = new LinearLayout(this);
                 actionLayout.setOrientation(LinearLayout.HORIZONTAL);
                 actionLayout.setPadding(0, 24, 0, 0);
@@ -610,9 +690,8 @@ public class CfwActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams bp1 = new LinearLayout.LayoutParams(0, 110, 1.2f);
                 bp1.setMargins(0, 0, 12, 0);
                 btnResubmit.setLayoutParams(bp1);
-                long currentLogId = logId;
                 btnResubmit.setOnClickListener(v -> {
-                    selectedLogIdForResubmit = currentLogId;
+                    selectedLogIdForResubmit = logId;
                     if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_RESUBMIT_CODE);
                     } else {
@@ -631,19 +710,17 @@ public class CfwActivity extends AppCompatActivity {
                 btnDelete.setAllCaps(false);
                 LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(0, 110, 0.8f);
                 btnDelete.setLayoutParams(bp2);
-                btnDelete.setOnClickListener(v -> {
-                    new AlertDialog.Builder(this)
-                            .setTitle("Delete Record?")
-                            .setMessage("Are you sure you want to delete this rejected log?")
-                            .setPositiveButton("Delete", (dialog, which) -> {
-                                dbHelper.deleteAttendanceLog(currentLogId);
-                                Toast.makeText(this, "Log deleted.", Toast.LENGTH_SHORT).show();
-                                loadCleanTray();
-                                updateShiftButtonState();
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                });
+                btnDelete.setOnClickListener(v -> new AlertDialog.Builder(this)
+                        .setTitle("Delete Record?")
+                        .setMessage("Are you sure you want to delete this rejected log?")
+                        .setPositiveButton("Delete", (dialog, which) -> {
+                            dbHelper.deleteAttendanceLog(logId);
+                            Toast.makeText(this, "Log deleted.", Toast.LENGTH_SHORT).show();
+                            loadCleanTray();
+                            updateShiftButtonState();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show());
 
                 actionLayout.addView(btnResubmit);
                 actionLayout.addView(btnDelete);
@@ -663,24 +740,7 @@ public class CfwActivity extends AppCompatActivity {
         }
     }
 
-    private void fetchLastKnownLocation() {
-        lastLocation = GpsLocationHelper.getBestLastKnownLocation(this);
-    }
 
-    private String captureFormattedLocation(String defaultPrefix) {
-        fetchLastKnownLocation();
-        String bgy = (workerBarangayName != null && !workerBarangayName.trim().isEmpty()) ? workerBarangayName : "Valencia City";
-        if (lastLocation != null) {
-            try {
-                Geocoder geocoder = new Geocoder(this, Locale.getDefault());
-                List<Address> addresses = geocoder.getFromLocation(lastLocation.getLatitude(), lastLocation.getLongitude(), 1);
-                if (addresses != null && !addresses.isEmpty()) {
-                    return "📍 " + GpsLocationHelper.buildCleanAddress(addresses.get(0), bgy);
-                }
-            } catch (Exception ignored) {}
-        }
-        return "📍 " + (bgy.contains("Valencia") ? bgy : bgy + ", Valencia City");
-    }
 
     private String getCurrentDateTime() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
@@ -788,9 +848,9 @@ public class CfwActivity extends AppCompatActivity {
             String base64Image = android.util.Base64.encodeToString(imageBytes, android.util.Base64.DEFAULT);
 
             com.lgu.attendancesystem.network.ImgBBApi api = com.lgu.attendancesystem.network.ImgBBClient.getClient().create(com.lgu.attendancesystem.network.ImgBBApi.class);
-            api.uploadImage(com.lgu.attendancesystem.network.ImgBBClient.API_KEY, base64Image).enqueue(new retrofit2.Callback<com.lgu.attendancesystem.network.ImgBBResponse>() {
+            api.uploadImage(com.lgu.attendancesystem.network.ImgBBClient.API_KEY, base64Image).enqueue(new retrofit2.Callback<>() {
                 @Override
-                public void onResponse(retrofit2.Call<com.lgu.attendancesystem.network.ImgBBResponse> call, retrofit2.Response<com.lgu.attendancesystem.network.ImgBBResponse> response) {
+                public void onResponse(@androidx.annotation.NonNull retrofit2.Call<com.lgu.attendancesystem.network.ImgBBResponse> call, @androidx.annotation.NonNull retrofit2.Response<com.lgu.attendancesystem.network.ImgBBResponse> response) {
                     if (response.isSuccessful() && response.body() != null && response.body().isSuccess() && response.body().getData() != null && response.body().getData().getUrl() != null) {
                         callback.onUploaded(response.body().getData().getUrl());
                     } else {
@@ -832,9 +892,8 @@ public class CfwActivity extends AppCompatActivity {
                 }
 
                 if (!photoPath.isEmpty() && selectedLogIdForResubmit != -1) {
-                    final String localPath = photoPath;
                     Toast.makeText(this, "Uploading photo to cloud...", Toast.LENGTH_SHORT).show();
-                    uploadPhotoToImgBBAndExecute(localPath, cloudPhotoUrl -> {
+                    uploadPhotoToImgBBAndExecute(photoPath, cloudPhotoUrl -> {
                         String now = getCurrentDateTime();
                         dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, cloudPhotoUrl, now);
                         Toast.makeText(CfwActivity.this, "📸 Photo Resubmitted & Synced to Cloud!", Toast.LENGTH_LONG).show();
@@ -892,9 +951,13 @@ public class CfwActivity extends AppCompatActivity {
                             if (isEndShift) {
                                 dbHelper.updateAttendanceTimeOut(targetLogId, now, cloudPhotoUrl);
 
-                                // SYNC END SHIFT TO SUPABASE CLOUD
-                                com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance(null, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, now, capturedLocation, cloudPhotoUrl, cloudPhotoUrl, "CFW_Deployment", "Pending Coordinator");
-                                com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                // SYNC END SHIFT TO SUPABASE CLOUD (PATCH existing row)
+                                java.util.Map<String, Object> updates = new java.util.HashMap<>();
+                                updates.put("time_out", now);
+                                updates.put("time_out_photo_path", cloudPhotoUrl);
+                                updates.put("hrmo_approval", "Pending Coordinator");
+
+                                com.lgu.attendancesystem.network.ApiClient.getClient().updateAttendanceLog("eq." + targetLogId, updates).enqueue(new retrofit2.Callback<>() {
                                     @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
                                     @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
                                 });
@@ -902,20 +965,30 @@ public class CfwActivity extends AppCompatActivity {
                                 Toast.makeText(CfwActivity.this, "🎉 End Shift Submitted & Photo Uploaded!", Toast.LENGTH_LONG).show();
                             } else {
                                 dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", capturedLocation, cloudPhotoUrl, "Pending Coordinator");
-                                dbHelper.createOrUpdatePendingDtr(loggedInUserId, now, 8.0);
+                                long dtrId = dbHelper.createOrUpdatePendingDtr(loggedInUserId, now, 8.0);
 
-                                // SYNC START SHIFT TO SUPABASE CLOUD
-                                com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(null, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, null, capturedLocation, cloudPhotoUrl, null, "CFW_Deployment", "Pending Coordinator");
-                                com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                // SYNC START SHIFT TO SUPABASE CLOUD (POST new row)
+                                com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(null, (long) loggedInUserId, workerFullName, "CFW_WORKER", workerBarangayName, now, null, capturedLocation, cloudPhotoUrl, null, "CFW_Deployment", "Pending Coordinator");
+                                com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<>() {
                                     @Override
                                     public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {
                                         if (response.isSuccessful() && response.body() != null && !response.body().isEmpty()) {
                                             com.lgu.attendancesystem.model.Attendance created = response.body().get(0);
-                                            dbHelper.upsertAttendanceWithDetails(created.getLogId(), loggedInUserId, now, created.getTimeOut(), created.getType(), created.getLocation(), created.getPhotoUrl(), created.getTimeOutPhotoUrl(), created.getStatus());
+                                            if (created.getLogIdLong() != null) {
+                                                dbHelper.upsertAttendanceWithDetails(created.getLogIdLong(), loggedInUserId, now, created.getTimeOut(), created.getShiftType(), created.getGpsLocation(), created.getPhotoPath(), created.getTimeOutPhotoPath(), created.getHrmoApproval());
+                                            }
                                         }
                                     }
                                     @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
                                 });
+
+                                if (dtrId > 0) {
+                                    com.lgu.attendancesystem.model.DtrRecord dtrRecord = new com.lgu.attendancesystem.model.DtrRecord((int) dtrId, loggedInUserId, now, now, 8.0, "PENDING", 0, 0);
+                                    com.lgu.attendancesystem.network.ApiClient.getClient().submitDtrRecord(dtrRecord).enqueue(new retrofit2.Callback<>() {
+                                        @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.DtrRecord>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.DtrRecord>> response) {}
+                                        @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.DtrRecord>> call, Throwable t) {}
+                                    });
+                                }
 
                                 Toast.makeText(CfwActivity.this, "Deployment Started & Photo Uploaded Successfully!", Toast.LENGTH_LONG).show();
                             }
@@ -1079,7 +1152,7 @@ public class CfwActivity extends AppCompatActivity {
                 // Sync to Cloud
                 String empType = "COORDINATOR".equals(currentRole) ? "LGU Employee" : ("WATCHMAN".equals(currentRole) ? "Security Personnel" : "Community Field Worker");
                 com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User((long) loggedInUserId, newFullName, empType, currentRole, currentBrgyId, newBirthday, newAge, newContact, newAddress, newCivilStatus, currentPhotoPath, currentUsername, currentPassword);
-                com.lgu.attendancesystem.network.ApiClient.getClient().updateUser("eq." + loggedInUserId, cloudUser).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+                com.lgu.attendancesystem.network.ApiClient.getClient().updateUser("eq." + loggedInUserId, cloudUser).enqueue(new retrofit2.Callback<>() {
                     @Override
                     public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
                         if (response.isSuccessful()) {
