@@ -1,10 +1,11 @@
 package com.lgu.attendancesystem.model;
 
 import com.google.gson.annotations.SerializedName;
+import com.lgu.attendancesystem.GpsLocationHelper;
 
 public class Attendance {
     @SerializedName("log_id")
-    private int logId;
+    private Integer logId = null;
 
     @SerializedName("user_id")
     private String userId;
@@ -42,20 +43,20 @@ public class Attendance {
     public Attendance() {
     }
 
-    public Attendance(int logId, String userId, String employeeName, String role, String barangay, String timestamp, String location, String photoUrl, String type, String status) {
+    public Attendance(Integer logId, String userId, String employeeName, String role, String barangay, String timestamp, String location, String photoUrl, String type, String status) {
         this.logId = logId;
         this.userId = userId;
         this.employeeName = employeeName;
         this.role = role;
         this.barangay = barangay;
         this.timestamp = timestamp;
-        this.location = location;
+        this.location = GpsLocationHelper.cleanLocationString(location);
         this.photoUrl = photoUrl;
         this.type = type;
         this.status = status;
     }
 
-    public Attendance(int logId, String userId, String employeeName, String role, String barangay, String timestamp, String timeOut, String location, String photoUrl, String timeOutPhotoUrl, String type, String status) {
+    public Attendance(Integer logId, String userId, String employeeName, String role, String barangay, String timestamp, String timeOut, String location, String photoUrl, String timeOutPhotoUrl, String type, String status) {
         this.logId = logId;
         this.userId = userId;
         this.employeeName = employeeName;
@@ -63,15 +64,15 @@ public class Attendance {
         this.barangay = barangay;
         this.timestamp = timestamp;
         this.timeOut = timeOut;
-        this.location = location;
+        this.location = GpsLocationHelper.cleanLocationString(location);
         this.photoUrl = photoUrl;
         this.timeOutPhotoUrl = timeOutPhotoUrl;
         this.type = type;
         this.status = status;
     }
 
-    public int getLogId() { return logId; }
-    public void setLogId(int logId) { this.logId = logId; }
+    public int getLogId() { return logId != null ? logId : 0; }
+    public void setLogId(Integer logId) { this.logId = logId; }
     public String getUserId() { return userId; }
     public void setUserId(String userId) { this.userId = userId; }
     public String getEmployeeName() { return employeeName; }
@@ -84,8 +85,8 @@ public class Attendance {
     public void setTimestamp(String timestamp) { this.timestamp = timestamp; }
     public String getTimeOut() { return timeOut; }
     public void setTimeOut(String timeOut) { this.timeOut = timeOut; }
-    public String getLocation() { return location; }
-    public void setLocation(String location) { this.location = location; }
+    public String getLocation() { return GpsLocationHelper.cleanLocationString(location); }
+    public void setLocation(String location) { this.location = GpsLocationHelper.cleanLocationString(location); }
     public String getPhotoUrl() { return photoUrl; }
     public void setPhotoUrl(String photoUrl) { this.photoUrl = photoUrl; }
     public String getTimeOutPhotoUrl() { return timeOutPhotoUrl; }

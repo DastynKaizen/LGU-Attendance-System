@@ -22,6 +22,7 @@ public class HrmoPayrollActivity extends AppCompatActivity {
     private final List<Long> dtrIds = new ArrayList<>();
     private final List<Long> userIds = new ArrayList<>();
     private DatabaseHelper dbHelper;
+    private long loggedInHrmoId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,6 +30,8 @@ public class HrmoPayrollActivity extends AppCompatActivity {
         setContentView(R.layout.activity_hrmo_payroll);
 
         dbHelper = DatabaseHelper.getInstance(this);
+        SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
+        loggedInHrmoId = sharedPreferences.getLong("user_id", -1);
 
         rvHrmoPayroll = findViewById(R.id.rvHrmoPayroll);
         rvHrmoPayroll.setLayoutManager(new LinearLayoutManager(this));
@@ -48,6 +51,9 @@ public class HrmoPayrollActivity extends AppCompatActivity {
                 long dtrId = cursor.getLong(cursor.getColumnIndexOrThrow("dtr_id"));
                 long userId = cursor.getLong(cursor.getColumnIndexOrThrow("user_id"));
                 String fullName = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+                String roleCode = cursor.getColumnIndex("role_code") != -1 ? cursor.getString(cursor.getColumnIndexOrThrow("role_code")) : "";
+                String barangayName = cursor.getColumnIndex("barangay_name") != -1 ? cursor.getString(cursor.getColumnIndexOrThrow("barangay_name")) : "";
+
                 String periodStart = cursor.getString(cursor.getColumnIndexOrThrow("period_start"));
                 String periodEnd = cursor.getString(cursor.getColumnIndexOrThrow("period_end"));
                 double totalHours = cursor.getDouble(cursor.getColumnIndexOrThrow("total_hours_rendered"));
@@ -55,7 +61,9 @@ public class HrmoPayrollActivity extends AppCompatActivity {
 
                 DtrRecord record = new DtrRecord((int) dtrId, (int) userId, periodStart, periodEnd, totalHours, status, 0, 0);
                 endorsedDtrs.add(record);
-                workerNames.add(fullName);
+
+                String displayName = fullName + (roleCode.isEmpty() ? "" : " • " + roleCode) + (barangayName == null || barangayName.isEmpty() ? "" : " (" + barangayName + ")");
+                workerNames.add(displayName);
                 dtrIds.add(dtrId);
                 userIds.add(userId);
             } while (cursor.moveToNext());
@@ -74,9 +82,9 @@ public class HrmoPayrollActivity extends AppCompatActivity {
             long dtrId = dtrIds.get(position);
             long userId = userIds.get(position);
 
-            boolean success = dbHelper.approveDtrAndGeneratePayroll(dtrId, userId, record.getTotalHours(), rate);
+            boolean success = dbHelper.approveDtrAndGeneratePayroll(dtrId, userId, record.getTotalHours(), rate, loggedInHrmoId);
             if (success) {
-                Toast.makeText(this, "Payroll Generated Successfully!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Payroll Generated & Payslip Released Successfully!", Toast.LENGTH_SHORT).show();
                 adapter.removeDtr(position);
                 if (position < dtrIds.size()) {
                     dtrIds.remove(position);

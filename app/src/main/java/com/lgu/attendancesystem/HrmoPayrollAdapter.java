@@ -14,7 +14,7 @@ public class HrmoPayrollAdapter extends RecyclerView.Adapter<HrmoPayrollAdapter.
     private List<DtrRecord> endorsedDtrs;
     private List<String> workerNames;
     private OnPayrollGenerateListener listener;
-    private final double DEFAULT_RATE_PER_HOUR = 60.00; // Define LGU hourly rate
+    private final double DEFAULT_RATE_PER_DAY = 480.00; // LGU daily rate (₱60.00/hr * 8 hrs)
 
     public interface OnPayrollGenerateListener {
         void onGenerateClick(DtrRecord record, double rate, int position);
@@ -54,7 +54,7 @@ public class HrmoPayrollAdapter extends RecyclerView.Adapter<HrmoPayrollAdapter.
         Button btnApprove = new Button(parent.getContext());
         btnApprove.setId(View.generateViewId());
         btnApprove.setText("Approve & Generate Payroll");
-        btnApprove.setBackgroundColor(android.graphics.Color.parseColor("#1565C0"));
+        btnApprove.setBackgroundColor(android.graphics.Color.parseColor("#006C4C"));
         btnApprove.setTextColor(android.graphics.Color.WHITE);
         android.widget.LinearLayout.LayoutParams btnParams = new android.widget.LinearLayout.LayoutParams(-1, -2);
         btnParams.setMargins(0, 24, 0, 0);
@@ -69,14 +69,17 @@ public class HrmoPayrollAdapter extends RecyclerView.Adapter<HrmoPayrollAdapter.
         DtrRecord record = endorsedDtrs.get(position);
         String workerName = workerNames.get(position);
 
-        double estimatedSalary = record.getTotalHours() * DEFAULT_RATE_PER_HOUR;
+        double daysWorked = record.getTotalHours() / 8.0;
+        double grossAmount = daysWorked * DEFAULT_RATE_PER_DAY;
 
         holder.tvDetails.setText("👤 Worker: " + workerName +
-                "\n📅 Period: " + record.getPeriodStart() + " to " + record.getPeriodEnd() +
-                "\n⏱️ Total Hours: " + record.getTotalHours() + " hrs" +
-                "\n\n💰 Estimated Payout: ₱" + String.format("%.2f", estimatedSalary));
+                "\n📅 Period: " + record.getPeriodStart() + (record.getPeriodEnd() != null && !record.getPeriodEnd().equals(record.getPeriodStart()) ? " to " + record.getPeriodEnd() : "") +
+                "\n⏱️ Rendered Hours: " + String.format(java.util.Locale.getDefault(), "%.1f hrs (%.1f Days)", record.getTotalHours(), daysWorked) +
+                "\n💵 Rate per Day: ₱" + String.format(java.util.Locale.getDefault(), "%.2f", DEFAULT_RATE_PER_DAY) + " (@ ₱60.00/hr)" +
+                "\n💰 Gross Salary Payout: ₱" + String.format(java.util.Locale.getDefault(), "%.2f", grossAmount) +
+                "\n\n✓ Verified & Endorsed by Barangay Coordinator");
 
-        holder.btnApprove.setOnClickListener(v -> listener.onGenerateClick(record, DEFAULT_RATE_PER_HOUR, position));
+        holder.btnApprove.setOnClickListener(v -> listener.onGenerateClick(record, DEFAULT_RATE_PER_DAY, position));
     }
 
     @Override

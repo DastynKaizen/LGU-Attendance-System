@@ -85,11 +85,40 @@
             android:layout_marginBottom="16dp"/>
 
         <EditText
+            android:id="@+id/etRegBirthday"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Date of Birth (YYYY-MM-DD)"
+            android:focusable="false"
+            android:clickable="true"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:background="@drawable/bg_input_field"
+            android:textColor="#1A1C19"
+            android:textColorHint="#737974"
+            android:textSize="16sp"
+            android:layout_marginBottom="16dp"/>
+
+        <EditText
             android:id="@+id/etRegAge"
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:hint="Age"
             android:inputType="number"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:background="@drawable/bg_input_field"
+            android:textColor="#1A1C19"
+            android:textColorHint="#737974"
+            android:textSize="16sp"
+            android:layout_marginBottom="16dp"/>
+
+        <EditText
+            android:id="@+id/etRegContactNo"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Contact Number (e.g. 09171234567)"
+            android:inputType="phone"
             android:paddingStart="20dp"
             android:paddingEnd="20dp"
             android:background="@drawable/bg_input_field"
@@ -110,6 +139,24 @@
             android:textColor="#1A1C19"
             android:textColorHint="#737974"
             android:textSize="16sp"
+            android:layout_marginBottom="16dp"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Civil Status"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="#737974"
+            android:layout_marginBottom="4dp"/>
+
+        <Spinner
+            android:id="@+id/spinnerCivilStatus"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:background="@drawable/bg_spinner"
             android:layout_marginBottom="16dp"/>
 
         <Spinner
@@ -144,6 +191,8 @@
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:hint="Username"
+            android:inputType="textPersonName"
+            android:autofillHints="username"
             android:paddingStart="20dp"
             android:paddingEnd="20dp"
             android:background="@drawable/bg_input_field"
@@ -158,6 +207,7 @@
             android:layout_height="56dp"
             android:hint="Password"
             android:inputType="textPassword"
+            android:autofillHints="password"
             android:paddingStart="20dp"
             android:paddingEnd="20dp"
             android:background="@drawable/bg_input_field"

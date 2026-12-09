@@ -51,6 +51,7 @@ public class CoordinatorDtrActivity extends AppCompatActivity {
                 long dtrId = cursor.getLong(cursor.getColumnIndexOrThrow("dtr_id"));
                 long userId = cursor.getLong(cursor.getColumnIndexOrThrow("user_id"));
                 String fullName = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+                String roleCode = cursor.getColumnIndex("role_code") != -1 ? cursor.getString(cursor.getColumnIndexOrThrow("role_code")) : "";
                 String periodStart = cursor.getString(cursor.getColumnIndexOrThrow("period_start"));
                 String periodEnd = cursor.getString(cursor.getColumnIndexOrThrow("period_end"));
                 double totalHours = cursor.getDouble(cursor.getColumnIndexOrThrow("total_hours_rendered"));
@@ -59,7 +60,8 @@ public class CoordinatorDtrActivity extends AppCompatActivity {
                 DtrRecord record = new DtrRecord((int) dtrId, (int) userId, periodStart, periodEnd, totalHours, status, 0, 0);
 
                 pendingDtrs.add(record);
-                workerNames.add(fullName);
+                String displayName = fullName + (roleCode.isEmpty() ? "" : " • " + roleCode);
+                workerNames.add(displayName);
                 dtrIds.add(dtrId);
             } while (cursor.moveToNext());
             cursor.close();

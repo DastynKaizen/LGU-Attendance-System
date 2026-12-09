@@ -23,13 +23,19 @@
                     android:id="@+id/tvCoordinatorTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_alignParentStart="true"
+                    android:layout_toStartOf="@id/layoutRightActionsCoord"
                     android:layout_centerVertical="true"
+                    android:layout_marginEnd="8dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Coordinator Portal"
                     android:textColor="#111827"
-                    android:textSize="20sp"
+                    android:textSize="17sp"
                     android:fontFamily="sans-serif-black" />
 
                 <LinearLayout
+                    android:id="@+id/layoutRightActionsCoord"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
@@ -39,28 +45,41 @@
 
                     <FrameLayout
                         android:id="@+id/btnNotificationBellCoord"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:focusable="true">
 
                         <ImageView
-                            android:layout_width="26dp"
-                            android:layout_height="26dp"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
                             android:layout_gravity="center"
                             android:src="@drawable/ic_notification_bell_dark" />
 
                         <View
                             android:id="@+id/badgeNotificationCoord"
-                            android:layout_width="12dp"
-                            android:layout_height="12dp"
+                            android:layout_width="10dp"
+                            android:layout_height="10dp"
                             android:layout_gravity="top|end"
-                            android:layout_marginTop="8dp"
-                            android:layout_marginEnd="8dp"
+                            android:layout_marginTop="6dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_notification_badge"
                             android:visibility="gone" />
                     </FrameLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEditProfileCoord"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="My Profile"
+                        android:textAllCaps="false"
+                        android:textColor="@color/primary"
+                        android:fontFamily="sans-serif-bold"
+                        android:textSize="13sp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="8dp"/>
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnLogoutCoord"
@@ -71,7 +90,9 @@
                         android:textAllCaps="false"
                         android:textColor="#BA1A1A"
                         android:fontFamily="sans-serif-medium"
-                        android:textSize="14sp"/>
+                        android:textSize="13sp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="8dp"/>
                 </LinearLayout>
             </RelativeLayout>
         </androidx.appcompat.widget.Toolbar>
@@ -83,10 +104,10 @@
         android:layout_width="match_parent"
         android:layout_height="64dp"
         android:layout_margin="16dp"
-        app:strokeColor="#0093E9"
+        app:strokeColor="@color/primary"
         android:text="Lvl 1: Verify &amp; Endorse DTRs"
         android:textAllCaps="false"
-        android:textColor="#0093E9"
+        android:textColor="@color/primary"
         android:textSize="16sp"
         android:fontFamily="sans-serif-bold"
         app:cornerRadius="32dp" />
@@ -106,7 +127,7 @@
             android:text="Memos"
             android:textAllCaps="false"
             android:textSize="13sp"
-            app:backgroundTint="#0093E9"
+            app:backgroundTint="@color/primary"
             android:textColor="#FFFFFF"
             app:cornerRadius="24dp"
             android:layout_marginEnd="4dp"

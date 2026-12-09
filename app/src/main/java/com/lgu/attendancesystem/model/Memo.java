@@ -1,5 +1,7 @@
 package com.lgu.attendancesystem.model;
 
+import com.google.gson.annotations.SerializedName;
+
 public class Memo {
     private int memoId;
     private String title;
@@ -9,10 +11,20 @@ public class Memo {
     private String eventDate;
     private String timestamp;
 
+    @SerializedName("attachment_path")
+    private String attachmentPath;
+
+    @SerializedName("attachment_name")
+    private String attachmentName;
+
     public Memo() {
     }
 
     public Memo(int memoId, String title, String message, String targetBarangay, String targetRole, String eventDate, String timestamp) {
+        this(memoId, title, message, targetBarangay, targetRole, eventDate, timestamp, null, null);
+    }
+
+    public Memo(int memoId, String title, String message, String targetBarangay, String targetRole, String eventDate, String timestamp, String attachmentPath, String attachmentName) {
         this.memoId = memoId;
         this.title = title;
         this.message = message;
@@ -20,6 +32,8 @@ public class Memo {
         this.targetRole = targetRole;
         this.eventDate = eventDate;
         this.timestamp = timestamp;
+        this.attachmentPath = attachmentPath;
+        this.attachmentName = attachmentName;
     }
 
     public int getMemoId() {
@@ -76,5 +90,21 @@ public class Memo {
 
     public void setTimestamp(String timestamp) {
         this.timestamp = timestamp;
+    }
+
+    public String getAttachmentPath() {
+        return attachmentPath;
+    }
+
+    public void setAttachmentPath(String attachmentPath) {
+        this.attachmentPath = attachmentPath;
+    }
+
+    public String getAttachmentName() {
+        return attachmentName;
+    }
+
+    public void setAttachmentName(String attachmentName) {
+        this.attachmentName = attachmentName;
     }
 }

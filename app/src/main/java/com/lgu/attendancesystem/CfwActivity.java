@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.location.Address;
@@ -15,14 +16,27 @@ import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.util.Log;
 import android.view.View;
+import android.app.DatePickerDialog;
+import android.webkit.MimeTypeMap;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -75,6 +89,11 @@ public class CfwActivity extends AppCompatActivity {
         btnTabMemos = findViewById(R.id.btnTabMemos);
         btnCheckIn = findViewById(R.id.btnCfwCheckIn);
         Button btnLogout = findViewById(R.id.btnLogoutCfw);
+        Button btnEditProfile = findViewById(R.id.btnEditProfileCfw);
+
+        if (btnEditProfile != null) {
+            btnEditProfile.setOnClickListener(v -> showEditProfileDialog());
+        }
 
         Button btnCfwPayroll = findViewById(R.id.btnCfwPayroll);
         if (btnCfwPayroll != null) {
@@ -180,13 +199,13 @@ public class CfwActivity extends AppCompatActivity {
                 }
             } else {
                 btnCheckIn.setText("Check-In / Start Deployment");
-                btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+                btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#1B5E20")));
             }
             cursor.close();
         } else {
             if (cursor != null) cursor.close();
             btnCheckIn.setText("Check-In / Start Deployment");
-            btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+            btnCheckIn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#1B5E20")));
         }
     }
 
@@ -203,8 +222,79 @@ public class CfwActivity extends AppCompatActivity {
     private void setTabActive(Button active, Button inactive) {
         inactive.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         inactive.setTextColor(Color.parseColor("#4B5563"));
-        active.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+        active.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#1B5E20")));
         active.setTextColor(Color.WHITE);
+    }
+
+    private void openOrDownloadFile(String filePath, String fileName) {
+        if (filePath == null || filePath.trim().isEmpty()) {
+            Toast.makeText(this, "Invalid file path.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (filePath.startsWith("http://") || filePath.startsWith("https://")) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(filePath));
+                startActivity(intent);
+            } catch (Exception e) {
+                Toast.makeText(this, "Unable to open link: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+
+        File file = new File(filePath);
+        if (!file.exists()) {
+            Toast.makeText(this, "Attachment file not found on device.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            Uri fileUri;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                fileUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            } else {
+                fileUri = Uri.fromFile(file);
+            }
+
+            String extension = MimeTypeMap.getFileExtensionFromUrl(Uri.fromFile(file).toString());
+            String mimeType = null;
+            if (extension != null) {
+                mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(Locale.ROOT));
+            }
+            if (mimeType == null) {
+                mimeType = "*/*";
+            }
+
+            Intent openIntent = new Intent(Intent.ACTION_VIEW);
+            openIntent.setDataAndType(fileUri, mimeType);
+            openIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            Intent chooser = Intent.createChooser(openIntent, "Open Document");
+            startActivity(chooser);
+            Toast.makeText(this, "Opening " + (fileName != null ? fileName : "document") + "...", Toast.LENGTH_SHORT).show();
+            return;
+        } catch (Exception ignored) {}
+
+        try {
+            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (downloadsDir != null && !downloadsDir.exists()) downloadsDir.mkdirs();
+
+            String saveName = (fileName != null && !fileName.isEmpty()) ? fileName : file.getName();
+            File destFile = new File(downloadsDir, saveName);
+
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream out = new FileOutputStream(destFile)) {
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                }
+            }
+            Toast.makeText(this, "📁 File downloaded to Downloads folder: " + saveName, Toast.LENGTH_LONG).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "Unable to open or download file: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void loadMemos() {
@@ -224,6 +314,10 @@ public class CfwActivity extends AppCompatActivity {
             String title = cursor.getString(cursor.getColumnIndexOrThrow("title"));
             String message = cursor.getString(cursor.getColumnIndexOrThrow("message"));
             String eventDate = cursor.getString(cursor.getColumnIndexOrThrow("event_datetime"));
+            int attachPathIdx = cursor.getColumnIndex("attachment_path");
+            int attachNameIdx = cursor.getColumnIndex("attachment_name");
+            String attachmentPath = attachPathIdx != -1 ? cursor.getString(attachPathIdx) : null;
+            String attachmentName = attachNameIdx != -1 ? cursor.getString(attachNameIdx) : null;
 
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -254,15 +348,63 @@ public class CfwActivity extends AppCompatActivity {
             tvMsg.setTextColor(Color.parseColor("#4B5563"));
             card.addView(tvMsg);
 
+            if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
+                LinearLayout attachmentBox = new LinearLayout(this);
+                attachmentBox.setOrientation(LinearLayout.HORIZONTAL);
+                attachmentBox.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                attachmentBox.setPadding(24, 20, 24, 20);
+
+                GradientDrawable attachBg = new GradientDrawable();
+                attachBg.setColor(Color.parseColor("#F3F4F6"));
+                attachBg.setCornerRadius(24f);
+                attachBg.setStroke(2, Color.parseColor("#D1D5DB"));
+                attachmentBox.setBackground(attachBg);
+
+                LinearLayout.LayoutParams attachParams = new LinearLayout.LayoutParams(-1, -2);
+                attachParams.setMargins(0, 20, 0, 0);
+                attachmentBox.setLayoutParams(attachParams);
+
+                TextView tvFileName = new TextView(this);
+                String displayName = (attachmentName != null && !attachmentName.isEmpty()) ? attachmentName : "Attachment Document";
+                tvFileName.setText("📄 " + displayName);
+                tvFileName.setTextSize(13);
+                tvFileName.setTypeface(null, android.graphics.Typeface.BOLD);
+                tvFileName.setTextColor(Color.parseColor("#1F2937"));
+                tvFileName.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+
+                Button btnOpen = new Button(this);
+                btnOpen.setText("📥 OPEN / DOWNLOAD");
+                btnOpen.setTextSize(11);
+                btnOpen.setTextColor(Color.WHITE);
+                GradientDrawable btnBg = new GradientDrawable();
+                btnBg.setColor(Color.parseColor("#006C4C"));
+                btnBg.setCornerRadius(16f);
+                btnOpen.setBackground(btnBg);
+                btnOpen.setPadding(20, 8, 20, 8);
+
+                final String finalPath = attachmentPath;
+                final String finalName = displayName;
+                btnOpen.setOnClickListener(v -> openOrDownloadFile(finalPath, finalName));
+
+                attachmentBox.addView(tvFileName);
+                attachmentBox.addView(btnOpen);
+                card.addView(attachmentBox);
+            }
+
             layoutCfwContent.addView(card);
 
             if (!shownPopup) {
                 shownPopup = true;
-                new AlertDialog.Builder(this)
+                AlertDialog.Builder popupBuilder = new AlertDialog.Builder(this)
                         .setTitle("📢 New HRMO Announcement")
-                        .setMessage("Title: " + title + "\n\n" + message)
-                        .setPositiveButton("OK", null)
-                        .show();
+                        .setMessage("Title: " + title + "\n\n" + message + (attachmentName != null && !attachmentName.isEmpty() ? "\n\n📎 Attachment: " + attachmentName : ""))
+                        .setPositiveButton("OK", null);
+                if (attachmentPath != null && !attachmentPath.trim().isEmpty()) {
+                    final String p = attachmentPath;
+                    final String n = attachmentName;
+                    popupBuilder.setNeutralButton("Open Attachment", (d, w) -> openOrDownloadFile(p, n));
+                }
+                popupBuilder.show();
             }
         } while (cursor.moveToNext());
         cursor.close();
@@ -277,7 +419,7 @@ public class CfwActivity extends AppCompatActivity {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(30f);
         if (isActive) {
-            bg.setColor(Color.parseColor("#0093E9"));
+            bg.setColor(Color.parseColor("#1B5E20"));
             btn.setTextColor(Color.WHITE);
         } else {
             bg.setColor(Color.WHITE);
@@ -367,7 +509,7 @@ public class CfwActivity extends AppCompatActivity {
             stageBadge.setTextColor(Color.WHITE);
             stageBadge.setPadding(24, 8, 24, 8);
             GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setColor(isCompleted ? Color.parseColor("#1565C0") : Color.parseColor("#006C4C"));
+            badgeBg.setColor(isCompleted ? Color.parseColor("#003300") : Color.parseColor("#006C4C"));
             badgeBg.setCornerRadius(16f);
             stageBadge.setBackground(badgeBg);
             card.addView(stageBadge);
@@ -393,7 +535,7 @@ public class CfwActivity extends AppCompatActivity {
             txtStatus.setPadding(0, 16, 0, 0);
 
             if ("Approved".equalsIgnoreCase(approval)) {
-                txtStatus.setTextColor(Color.parseColor("#0093E9"));
+                txtStatus.setTextColor(Color.parseColor("#1B5E20"));
             } else if (approval.contains("Pending") || approval.contains("Endorsed")) {
                 txtStatus.setTextColor(Color.parseColor("#F59E0B"));
             } else {
@@ -407,7 +549,7 @@ public class CfwActivity extends AppCompatActivity {
             if (photoPath != null && !photoPath.isEmpty()) {
                 TextView lblStart = new TextView(this);
                 lblStart.setText("📸 Check-In Photo (Start Shift):");
-                lblStart.setTextColor(Color.parseColor("#0093E9"));
+                lblStart.setTextColor(Color.parseColor("#1B5E20"));
                 lblStart.setTypeface(null, android.graphics.Typeface.BOLD);
                 lblStart.setPadding(0, 16, 0, 8);
                 card.addView(lblStart);
@@ -457,7 +599,7 @@ public class CfwActivity extends AppCompatActivity {
                 actionLayout.setPadding(0, 24, 0, 0);
 
                 GradientDrawable btnResubmitBg = new GradientDrawable();
-                btnResubmitBg.setColor(Color.parseColor("#0093E9"));
+                btnResubmitBg.setColor(Color.parseColor("#1B5E20"));
                 btnResubmitBg.setCornerRadius(20f);
                 Button btnResubmit = new Button(this);
                 btnResubmit.setText("📷 Retake Photo & Resubmit");
@@ -522,38 +664,22 @@ public class CfwActivity extends AppCompatActivity {
     }
 
     private void fetchLastKnownLocation() {
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            LocationManager locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
-            if (locationManager != null) {
-                try {
-                    Location gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                    Location netLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                    if (gpsLoc != null && netLoc != null) {
-                        lastLocation = gpsLoc.getTime() > netLoc.getTime() ? gpsLoc : netLoc;
-                    } else {
-                        lastLocation = gpsLoc != null ? gpsLoc : netLoc;
-                    }
-                } catch (Exception ignored) {}
-            }
-        }
+        lastLocation = GpsLocationHelper.getBestLastKnownLocation(this);
     }
 
     private String captureFormattedLocation(String defaultPrefix) {
         fetchLastKnownLocation();
+        String bgy = (workerBarangayName != null && !workerBarangayName.trim().isEmpty()) ? workerBarangayName : "Valencia City";
         if (lastLocation != null) {
             try {
                 Geocoder geocoder = new Geocoder(this, Locale.getDefault());
                 List<Address> addresses = geocoder.getFromLocation(lastLocation.getLatitude(), lastLocation.getLongitude(), 1);
                 if (addresses != null && !addresses.isEmpty()) {
-                    Address addr = addresses.get(0);
-                    String feature = addr.getThoroughfare() != null ? addr.getThoroughfare() + ", " : "";
-                    String locality = addr.getLocality() != null ? addr.getLocality() : workerBarangayName;
-                    return String.format(Locale.getDefault(), "📍 %s%s (%.4f° N, %.4f° E)", feature, locality, lastLocation.getLatitude(), lastLocation.getLongitude());
+                    return "📍 " + GpsLocationHelper.buildCleanAddress(addresses.get(0), bgy);
                 }
             } catch (Exception ignored) {}
-            return String.format(Locale.getDefault(), "📍 %s (%.4f° N, %.4f° E)", workerBarangayName, lastLocation.getLatitude(), lastLocation.getLongitude());
         }
-        return "📍 " + workerBarangayName + ", Valencia City";
+        return "📍 " + (bgy.contains("Valencia") ? bgy : bgy + ", Valencia City");
     }
 
     private String getCurrentDateTime() {
@@ -622,6 +748,66 @@ public class CfwActivity extends AppCompatActivity {
         }
     }
 
+    private interface OnPhotoUploadedCallback {
+        void onUploaded(String photoUrl);
+    }
+
+    private void uploadPhotoToImgBBAndExecute(String localPhotoPath, OnPhotoUploadedCallback callback) {
+        if (localPhotoPath == null || localPhotoPath.isEmpty() || localPhotoPath.startsWith("http://") || localPhotoPath.startsWith("https://")) {
+            callback.onUploaded(localPhotoPath != null ? localPhotoPath : "");
+            return;
+        }
+
+        try {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(localPhotoPath, options);
+
+            int reqWidth = 1024;
+            int reqHeight = 1024;
+            int inSampleSize = 1;
+            if (options.outHeight > reqHeight || options.outWidth > reqWidth) {
+                final int halfHeight = options.outHeight / 2;
+                final int halfWidth = options.outWidth / 2;
+                while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                    inSampleSize *= 2;
+                }
+            }
+            options.inJustDecodeBounds = false;
+            options.inSampleSize = inSampleSize;
+            Bitmap bitmap = BitmapFactory.decodeFile(localPhotoPath, options);
+
+            if (bitmap == null) {
+                callback.onUploaded(localPhotoPath);
+                return;
+            }
+
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+            byte[] imageBytes = baos.toByteArray();
+            String base64Image = android.util.Base64.encodeToString(imageBytes, android.util.Base64.DEFAULT);
+
+            com.lgu.attendancesystem.network.ImgBBApi api = com.lgu.attendancesystem.network.ImgBBClient.getClient().create(com.lgu.attendancesystem.network.ImgBBApi.class);
+            api.uploadImage(com.lgu.attendancesystem.network.ImgBBClient.API_KEY, base64Image).enqueue(new retrofit2.Callback<com.lgu.attendancesystem.network.ImgBBResponse>() {
+                @Override
+                public void onResponse(retrofit2.Call<com.lgu.attendancesystem.network.ImgBBResponse> call, retrofit2.Response<com.lgu.attendancesystem.network.ImgBBResponse> response) {
+                    if (response.isSuccessful() && response.body() != null && response.body().isSuccess() && response.body().getData() != null && response.body().getData().getUrl() != null) {
+                        callback.onUploaded(response.body().getData().getUrl());
+                    } else {
+                        callback.onUploaded(localPhotoPath);
+                    }
+                }
+
+                @Override
+                public void onFailure(retrofit2.Call<com.lgu.attendancesystem.network.ImgBBResponse> call, Throwable t) {
+                    callback.onUploaded(localPhotoPath);
+                }
+            });
+        } catch (Exception e) {
+            callback.onUploaded(localPhotoPath);
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
@@ -646,12 +832,16 @@ public class CfwActivity extends AppCompatActivity {
                 }
 
                 if (!photoPath.isEmpty() && selectedLogIdForResubmit != -1) {
-                    String now = getCurrentDateTime();
-                    dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, photoPath, now);
-                    Toast.makeText(this, "📸 High-Res Photo Resubmitted! Sent back to Coordinator & HRMO Admin for approval.", Toast.LENGTH_LONG).show();
-                    selectedLogIdForResubmit = -1;
-                    loadCleanTray();
-                    updateShiftButtonState();
+                    final String localPath = photoPath;
+                    Toast.makeText(this, "Uploading photo to cloud...", Toast.LENGTH_SHORT).show();
+                    uploadPhotoToImgBBAndExecute(localPath, cloudPhotoUrl -> {
+                        String now = getCurrentDateTime();
+                        dbHelper.resubmitAttendanceLog(selectedLogIdForResubmit, cloudPhotoUrl, now);
+                        Toast.makeText(CfwActivity.this, "📸 Photo Resubmitted & Synced to Cloud!", Toast.LENGTH_LONG).show();
+                        selectedLogIdForResubmit = -1;
+                        loadCleanTray();
+                        updateShiftButtonState();
+                    });
                 }
             } catch (Exception e) {
                 Log.e("CfwActivity", "Error resubmitting photo", e);
@@ -675,56 +865,240 @@ public class CfwActivity extends AppCompatActivity {
                 }
 
                 if (!photoPath.isEmpty()) {
-                    String now = getCurrentDateTime();
-                    Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
-                    boolean hasActiveApprovedShift = false;
-                    long activeLogId = -1;
+                    final String localPath = photoPath;
+                    Toast.makeText(this, "Uploading photo to cloud...", Toast.LENGTH_SHORT).show();
+                    uploadPhotoToImgBBAndExecute(localPath, cloudPhotoUrl -> {
+                        String now = getCurrentDateTime();
+                        Cursor cursor = dbHelper.getAttendanceForUser(loggedInUserId);
+                        boolean hasActiveApprovedShift = false;
+                        long activeLogId = -1;
 
-                    if (cursor != null && cursor.moveToFirst()) {
-                        String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
-                        String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
-                        if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
-                            hasActiveApprovedShift = true;
-                            activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+                        if (cursor != null && cursor.moveToFirst()) {
+                            String timeOut = cursor.getString(cursor.getColumnIndexOrThrow("time_out"));
+                            String approval = cursor.getString(cursor.getColumnIndexOrThrow("hrmo_approval"));
+                            if ((timeOut == null || timeOut.isEmpty()) && "Approved".equalsIgnoreCase(approval)) {
+                                hasActiveApprovedShift = true;
+                                activeLogId = cursor.getLong(cursor.getColumnIndexOrThrow("log_id"));
+                            }
+                            cursor.close();
+                        } else {
+                            if (cursor != null) cursor.close();
                         }
-                        cursor.close();
-                    } else {
-                        if (cursor != null) cursor.close();
-                    }
 
-                    if (hasActiveApprovedShift && activeLogId != -1) {
-                        dbHelper.updateAttendanceTimeOut(activeLogId, now, photoPath);
+                        final boolean isEndShift = hasActiveApprovedShift && activeLogId != -1;
+                        final long targetLogId = activeLogId;
 
-                        // SYNC END SHIFT TO SUPABASE CLOUD
-                        com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance((int) activeLogId, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, now, captureFormattedLocation("📍 End Shift Site"), photoPath, photoPath, "TIME_OUT", "Pending Coordinator");
-                        com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
-                            @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
-                            @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                        GpsLocationHelper.captureFormattedLocationAsync(CfwActivity.this, workerBarangayName, capturedLocation -> {
+                            if (isEndShift) {
+                                dbHelper.updateAttendanceTimeOut(targetLogId, now, cloudPhotoUrl);
+
+                                // SYNC END SHIFT TO SUPABASE CLOUD
+                                com.lgu.attendancesystem.model.Attendance endLog = new com.lgu.attendancesystem.model.Attendance(null, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, now, capturedLocation, cloudPhotoUrl, cloudPhotoUrl, "CFW_Deployment", "Pending Coordinator");
+                                com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(endLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                    @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
+                                    @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                                });
+
+                                Toast.makeText(CfwActivity.this, "🎉 End Shift Submitted & Photo Uploaded!", Toast.LENGTH_LONG).show();
+                            } else {
+                                dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", capturedLocation, cloudPhotoUrl, "Pending Coordinator");
+                                dbHelper.createOrUpdatePendingDtr(loggedInUserId, now, 8.0);
+
+                                // SYNC START SHIFT TO SUPABASE CLOUD
+                                com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(null, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, null, capturedLocation, cloudPhotoUrl, null, "CFW_Deployment", "Pending Coordinator");
+                                com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
+                                    @Override
+                                    public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {
+                                        if (response.isSuccessful() && response.body() != null && !response.body().isEmpty()) {
+                                            com.lgu.attendancesystem.model.Attendance created = response.body().get(0);
+                                            dbHelper.upsertAttendanceWithDetails(created.getLogId(), loggedInUserId, now, created.getTimeOut(), created.getType(), created.getLocation(), created.getPhotoUrl(), created.getTimeOutPhotoUrl(), created.getStatus());
+                                        }
+                                    }
+                                    @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
+                                });
+
+                                Toast.makeText(CfwActivity.this, "Deployment Started & Photo Uploaded Successfully!", Toast.LENGTH_LONG).show();
+                            }
+
+                            setTabActive(btnTabShifts, btnTabMemos);
+                            loadCleanTray();
+                            updateShiftButtonState();
                         });
-
-                        Toast.makeText(this, "🎉 End Shift Submitted! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
-                    } else {
-                        String checkInLocation = captureFormattedLocation("📍 Check-In Site");
-                        dbHelper.insertAttendance(loggedInUserId, now, null, "CFW_Deployment", checkInLocation, photoPath, "Pending Coordinator");
-                        dbHelper.insertDtrRecord(loggedInUserId, now, now, 8.0, "PENDING");
-
-                        // SYNC START SHIFT TO SUPABASE CLOUD
-                        com.lgu.attendancesystem.model.Attendance startLog = new com.lgu.attendancesystem.model.Attendance(0, String.valueOf(loggedInUserId), workerFullName, "CFW_WORKER", workerBarangayName, now, null, checkInLocation, photoPath, null, "TIME_IN", "Pending Coordinator");
-                        com.lgu.attendancesystem.network.ApiClient.getClient().submitAttendance(startLog).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.Attendance>>() {
-                            @Override public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.Attendance>> response) {}
-                            @Override public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.Attendance>> call, Throwable t) {}
-                        });
-
-                        Toast.makeText(this, "Deployment Started! Awaiting Coordinator & HRMO Admin approval.", Toast.LENGTH_LONG).show();
-                    }
-
-                    setTabActive(btnTabShifts, btnTabMemos);
-                    loadCleanTray();
-                    updateShiftButtonState();
+                    });
                 }
             } catch (Exception e) {
                 Log.e("CfwActivity", "Error processing camera result", e);
             }
         }
+    }
+
+    private void showEditProfileDialog() {
+        Cursor cursor = dbHelper.getUserById(loggedInUserId);
+        if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor != null) cursor.close();
+            Toast.makeText(this, "Unable to load user profile.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String currentFullName = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+        String currentBirthday = cursor.getString(cursor.getColumnIndexOrThrow("birthday"));
+        int currentAge = cursor.getInt(cursor.getColumnIndexOrThrow("age"));
+        String currentContact = cursor.getString(cursor.getColumnIndexOrThrow("contact_number"));
+        String currentAddress = cursor.getString(cursor.getColumnIndexOrThrow("address"));
+        String currentCivilStatus = cursor.getString(cursor.getColumnIndexOrThrow("civil_status"));
+        String currentRole = cursor.getString(cursor.getColumnIndexOrThrow("role_code"));
+        long currentBrgyId = cursor.getLong(cursor.getColumnIndexOrThrow("barangay_id"));
+        String currentPhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("profile_photo_path"));
+        String currentUsername = cursor.getString(cursor.getColumnIndexOrThrow("username"));
+        String currentPassword = cursor.getString(cursor.getColumnIndexOrThrow("password_hash"));
+        cursor.close();
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("👤 Edit Personal Information");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(40, 24, 40, 24);
+
+        final EditText etFullName = new EditText(this);
+        etFullName.setHint("Full Name");
+        etFullName.setText(currentFullName);
+        layout.addView(etFullName);
+
+        final EditText etBirthday = new EditText(this);
+        etBirthday.setHint("Date of Birth (YYYY-MM-DD)");
+        String normBday = DatabaseHelper.normalizeBirthday(currentBirthday);
+        etBirthday.setText(!"N/A".equals(normBday) ? normBday : "");
+        layout.addView(etBirthday);
+
+        final EditText etAge = new EditText(this);
+        etAge.setHint("Age (Auto-calculated)");
+        etAge.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        int calcAge = DatabaseHelper.calculateAge(normBday);
+        etAge.setText(calcAge > 0 ? String.valueOf(calcAge) : (currentAge > 0 ? String.valueOf(currentAge) : ""));
+        etAge.setFocusable(false);
+        etAge.setClickable(false);
+        layout.addView(etAge);
+
+        etBirthday.setOnClickListener(v -> {
+            int year = 2000;
+            int month = 0;
+            int day = 1;
+
+            String currentInput = etBirthday.getText().toString().trim();
+            String norm = DatabaseHelper.normalizeBirthday(currentInput);
+            if (!"N/A".equals(norm) && norm.length() == 10) {
+                try {
+                    year = Integer.parseInt(norm.substring(0, 4));
+                    month = Integer.parseInt(norm.substring(5, 7)) - 1;
+                    day = Integer.parseInt(norm.substring(8, 10));
+                } catch (Exception ignored) {}
+            }
+
+            DatePickerDialog dpd = new DatePickerDialog(this, (view, selectedYear, selectedMonth, selectedDay) -> {
+                String bdayStr = String.format(Locale.US, "%04d-%02d-%02d", selectedYear, selectedMonth + 1, selectedDay);
+                etBirthday.setText(bdayStr);
+                int age = DatabaseHelper.calculateAge(bdayStr);
+                etAge.setText(String.valueOf(age));
+            }, year, month, day);
+            dpd.show();
+        });
+
+        etBirthday.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                String raw = s.toString().trim();
+                String norm = DatabaseHelper.normalizeBirthday(raw);
+                int age = DatabaseHelper.calculateAge(norm);
+                if (age > 0) {
+                    etAge.setText(String.valueOf(age));
+                }
+            }
+        });
+
+        final EditText etContact = new EditText(this);
+        etContact.setHint("Contact Number");
+        etContact.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        etContact.setText(currentContact != null && !"N/A".equals(currentContact) ? currentContact : "");
+        layout.addView(etContact);
+
+        final EditText etAddress = new EditText(this);
+        etAddress.setHint("Address");
+        etAddress.setText(currentAddress);
+        layout.addView(etAddress);
+
+        TextView lblCivil = new TextView(this);
+        lblCivil.setText("Civil Status:");
+        lblCivil.setPadding(0, 16, 0, 8);
+        layout.addView(lblCivil);
+
+        final Spinner spinnerCivilStatus = new Spinner(this);
+        String[] statuses = {"Single", "Married", "Widowed", "Separated"};
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, statuses);
+        spinnerCivilStatus.setAdapter(adapter);
+        if (currentCivilStatus != null) {
+            for (int i = 0; i < statuses.length; i++) {
+                if (statuses[i].equalsIgnoreCase(currentCivilStatus)) {
+                    spinnerCivilStatus.setSelection(i);
+                    break;
+                }
+            }
+        }
+        layout.addView(spinnerCivilStatus);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.addView(layout);
+        builder.setView(scrollView);
+
+        builder.setPositiveButton("SAVE & UPDATE", (dialog, which) -> {
+            String newFullName = etFullName.getText().toString().trim();
+            String rawBirthday = etBirthday.getText().toString().trim();
+            String newBirthday = DatabaseHelper.normalizeBirthday(rawBirthday);
+            int newAge = DatabaseHelper.calculateAge(newBirthday);
+
+            String newContact = etContact.getText().toString().trim();
+            String newAddress = etAddress.getText().toString().trim();
+            String newCivilStatus = spinnerCivilStatus.getSelectedItem().toString();
+
+            if (newFullName.isEmpty() || newAddress.isEmpty()) {
+                Toast.makeText(this, "Full Name and Address are required!", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            boolean updated = dbHelper.updateUserProfile(loggedInUserId, newFullName, newBirthday, newAge, newContact, newAddress, newCivilStatus, currentPhotoPath);
+            if (updated) {
+                // Update local session
+                SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
+                sharedPreferences.edit().putString("full_name", newFullName).apply();
+
+                workerFullName = newFullName;
+                loadCleanTray();
+                Toast.makeText(this, "Profile saved locally!", Toast.LENGTH_SHORT).show();
+
+                // Sync to Cloud
+                String empType = "COORDINATOR".equals(currentRole) ? "LGU Employee" : ("WATCHMAN".equals(currentRole) ? "Security Personnel" : "Community Field Worker");
+                com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User((long) loggedInUserId, newFullName, empType, currentRole, currentBrgyId, newBirthday, newAge, newContact, newAddress, newCivilStatus, currentPhotoPath, currentUsername, currentPassword);
+                com.lgu.attendancesystem.network.ApiClient.getClient().updateUser("eq." + loggedInUserId, cloudUser).enqueue(new retrofit2.Callback<java.util.List<com.lgu.attendancesystem.model.User>>() {
+                    @Override
+                    public void onResponse(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, retrofit2.Response<java.util.List<com.lgu.attendancesystem.model.User>> response) {
+                        if (response.isSuccessful()) {
+                            Toast.makeText(CfwActivity.this, "Profile updated & synced to cloud!", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(CfwActivity.this, "Profile saved locally (cloud sync error: " + response.code() + ")", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                    @Override
+                    public void onFailure(retrofit2.Call<java.util.List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                        Toast.makeText(CfwActivity.this, "Profile saved locally (network offline)", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } else {
+                Toast.makeText(this, "Failed to update profile locally.", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
+        builder.show();
     }
 }

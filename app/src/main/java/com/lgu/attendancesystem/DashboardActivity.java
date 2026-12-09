@@ -3,7 +3,6 @@ package com.lgu.attendancesystem;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -24,6 +23,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
@@ -33,7 +34,18 @@ import com.lgu.attendancesystem.model.NotificationItem;
 import com.lgu.attendancesystem.network.ApiClient;
 import com.squareup.picasso.Picasso;
 
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.OpenableColumns;
+import android.webkit.MimeTypeMap;
+import androidx.core.content.FileProvider;
+
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -58,6 +70,13 @@ public class DashboardActivity extends AppCompatActivity {
     private String currentViewBarangay = null;
     private String currentStatusFilter = "Endorsed";
     private ArrayList<String> barangayList;
+
+    private static final int MODE_DIRECTORY = 0;
+    private static final int MODE_LOGS = 1;
+    private static final int MODE_TEAM = 2;
+    private static final int MODE_GALLERY = 3;
+    private static final int MODE_MAP = 4;
+    private int currentAdminMode = MODE_DIRECTORY;
 
     private ExecutorService executorService = Executors.newFixedThreadPool(4);
     private Handler autoRefreshHandler = new Handler(Looper.getMainLooper());
@@ -104,12 +123,19 @@ public class DashboardActivity extends AppCompatActivity {
         if (navDirectory != null) navDirectory.setOnClickListener(v -> {
             TextView tvTitle = findViewById(R.id.tvTitle);
             if (tvTitle != null) tvTitle.setText("Command Center");
+            currentAdminMode = MODE_DIRECTORY;
             btnBackToBarangays.setVisibility(View.GONE);
             layoutTabs.setVisibility(View.GONE);
             loadBarangayDirectory();
         });
-        if (navGallery != null) navGallery.setOnClickListener(v -> loadGalleryView());
-        if (navMap != null) navMap.setOnClickListener(v -> loadLocationsView());
+        if (navGallery != null) navGallery.setOnClickListener(v -> {
+            currentAdminMode = MODE_GALLERY;
+            loadGalleryView();
+        });
+        if (navMap != null) navMap.setOnClickListener(v -> {
+            currentAdminMode = MODE_MAP;
+            loadLocationsView();
+        });
 
         if (btnCreateMemo != null) btnCreateMemo.setOnClickListener(v -> showMemoDialog());
 
@@ -125,15 +151,16 @@ public class DashboardActivity extends AppCompatActivity {
             TextView tvTitle = findViewById(R.id.tvTitle);
             if (tvTitle != null) tvTitle.setText("Command Center");
             currentViewBarangay = null;
+            currentAdminMode = MODE_DIRECTORY;
             btnBackToBarangays.setVisibility(View.GONE);
             layoutTabs.setVisibility(View.GONE);
             loadBarangayDirectory();
         });
 
-        btnTabEndorsed.setOnClickListener(v -> { currentStatusFilter = "Endorsed"; setTabActive(btnTabEndorsed); loadLogs(currentStatusFilter); });
-        btnTabApproved.setOnClickListener(v -> { currentStatusFilter = "Approved"; setTabActive(btnTabApproved); loadLogs(currentStatusFilter); });
-        btnTabRejected.setOnClickListener(v -> { currentStatusFilter = "Rejected"; setTabActive(btnTabRejected); loadLogs(currentStatusFilter); });
-        btnTabTeam.setOnClickListener(v -> { setTabActive(btnTabTeam); loadTeamRoster(); });
+        btnTabEndorsed.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Endorsed"; setTabActive(btnTabEndorsed); loadLogs(currentStatusFilter); });
+        btnTabApproved.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Approved"; setTabActive(btnTabApproved); loadLogs(currentStatusFilter); });
+        btnTabRejected.setOnClickListener(v -> { currentAdminMode = MODE_LOGS; currentStatusFilter = "Rejected"; setTabActive(btnTabRejected); loadLogs(currentStatusFilter); });
+        btnTabTeam.setOnClickListener(v -> { currentAdminMode = MODE_TEAM; setTabActive(btnTabTeam); loadTeamRoster(); });
 
         btnLogout.setOnClickListener(v -> {
             SharedPreferences sharedPreferences = getSharedPreferences("LGU_Session", MODE_PRIVATE);
@@ -156,32 +183,76 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void syncCloudAttendanceData() {
+        ApiClient.getClient().getAllUsers().enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
+            @Override
+            public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
+                if (response.isSuccessful() && response.body() != null) {
+                    for (com.lgu.attendancesystem.model.User user : response.body()) {
+                        dbHelper.upsertUserWithId(user.getUserId(), user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getBirthday(), user.getAge(), user.getContactNumber(), user.getAddress(), user.getCivilStatus(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
+                    }
+                }
+                fetchCloudAttendanceLogs();
+            }
+
+            @Override
+            public void onFailure(Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                fetchCloudAttendanceLogs();
+            }
+        });
+    }
+
+    private void fetchCloudAttendanceLogs() {
         ApiClient.getClient().getAttendanceLogs().enqueue(new Callback<List<Attendance>>() {
             @Override
             public void onResponse(Call<List<Attendance>> call, Response<List<Attendance>> response) {
                 if (response.isSuccessful() && response.body() != null) {
                     for (Attendance att : response.body()) {
-                        long userId = 1;
-                        try { userId = Long.parseLong(att.getUserId()); } catch (Exception ignored) {}
-                        dbHelper.insertAttendance(userId, att.getTimestamp(), att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getStatus());
+                        long targetUserId = -1;
+                        long parsedCloudUserId = -1;
+                        try { parsedCloudUserId = Long.parseLong(att.getUserId()); } catch (Exception ignored) {}
+
+                        if (parsedCloudUserId > 0) {
+                            targetUserId = dbHelper.getUserIdByCloudIdOrUsername(parsedCloudUserId, null);
+                        }
+
+                        if (targetUserId == -1 && att.getEmployeeName() != null && !att.getEmployeeName().trim().isEmpty()) {
+                            targetUserId = dbHelper.getUserIdByName(att.getEmployeeName());
+                        }
+
+                        if (targetUserId == -1) {
+                            long brgyId = dbHelper.getBarangayIdByName(att.getBarangay());
+                            long newUserId = parsedCloudUserId > 0 ? parsedCloudUserId : (System.currentTimeMillis() % 1000000);
+                            String workerName = (att.getEmployeeName() != null && !att.getEmployeeName().trim().isEmpty()) ? att.getEmployeeName() : "Worker";
+                            dbHelper.upsertUserWithId(newUserId, workerName, att.getRole() != null ? att.getRole() : "WATCHMAN", (int) (brgyId != -1 ? brgyId : 1), 25, "Valencia City", "", "user_" + newUserId, "1234");
+                            targetUserId = newUserId;
+                        }
+
+                        dbHelper.upsertAttendanceWithDetails(att.getLogId(), targetUserId, att.getTimestamp(), att.getTimeOut(), att.getType(), att.getLocation(), att.getPhotoUrl(), att.getTimeOutPhotoUrl(), att.getStatus());
                     }
                 }
-                if (currentViewBarangay != null) {
-                    loadLogs(currentStatusFilter);
-                } else {
-                    loadBarangayDirectory();
-                }
+                refreshCurrentAdminUI();
             }
 
             @Override
             public void onFailure(Call<List<Attendance>> call, Throwable t) {
-                if (currentViewBarangay != null) {
-                    loadLogs(currentStatusFilter);
-                } else {
-                    loadBarangayDirectory();
-                }
+                refreshCurrentAdminUI();
             }
         });
+    }
+
+    private void refreshCurrentAdminUI() {
+        if (currentAdminMode == MODE_TEAM) {
+            long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
+            renderLocalTeamRoster(brgyId);
+        } else if (currentAdminMode == MODE_LOGS) {
+            loadLogs(currentStatusFilter);
+        } else if (currentAdminMode == MODE_DIRECTORY) {
+            loadBarangayDirectory();
+        } else if (currentAdminMode == MODE_GALLERY) {
+            loadGalleryView();
+        } else if (currentAdminMode == MODE_MAP) {
+            loadLocationsView();
+        }
     }
 
     private void updateCloudAttendanceStatus(int logId, String newStatus) {
@@ -229,6 +300,150 @@ public class DashboardActivity extends AppCompatActivity {
             barangayList.add(cursor.getString(0));
         }
         cursor.close();
+    }
+
+    private static final int REQUEST_CODE_PICK_ATTACHMENT = 8888;
+    private String selectedAttachmentPath = null;
+    private String selectedAttachmentName = null;
+    private TextView tvSelectedAttachmentInfo = null;
+    private Button btnRemoveAttachment = null;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_CODE_PICK_ATTACHMENT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            saveAttachmentFromUri(data.getData());
+        }
+    }
+
+    private void saveAttachmentFromUri(Uri uri) {
+        try {
+            String fileName = getFileNameFromUri(uri);
+            if (fileName == null || fileName.isEmpty()) {
+                fileName = "doc_" + System.currentTimeMillis() + ".pdf";
+            }
+            File docsDir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+            if (docsDir != null && !docsDir.exists()) docsDir.mkdirs();
+
+            File destFile = new File(docsDir, System.currentTimeMillis() + "_" + fileName);
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(destFile)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+            }
+
+            selectedAttachmentPath = destFile.getAbsolutePath();
+            selectedAttachmentName = fileName;
+
+            if (tvSelectedAttachmentInfo != null) {
+                tvSelectedAttachmentInfo.setText("📎 " + fileName);
+                tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#006C4C"));
+            }
+            if (btnRemoveAttachment != null) {
+                btnRemoveAttachment.setVisibility(View.VISIBLE);
+            }
+            Toast.makeText(this, "Document attached: " + fileName, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Failed to attach document: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String getFileNameFromUri(Uri uri) {
+        String result = null;
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (nameIndex != -1) {
+                        result = cursor.getString(nameIndex);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        if (result == null) {
+            result = uri.getPath();
+            if (result != null) {
+                int cut = result.lastIndexOf('/');
+                if (cut != -1) {
+                    result = result.substring(cut + 1);
+                }
+            }
+        }
+        return result;
+    }
+
+    private void openOrDownloadFile(String filePath, String fileName) {
+        if (filePath == null || filePath.trim().isEmpty()) {
+            Toast.makeText(this, "Invalid file path.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (filePath.startsWith("http://") || filePath.startsWith("https://")) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(filePath));
+                startActivity(intent);
+            } catch (Exception e) {
+                Toast.makeText(this, "Unable to open link: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+
+        File file = new File(filePath);
+        if (!file.exists()) {
+            Toast.makeText(this, "Attachment file not found on device.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            Uri fileUri;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                fileUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            } else {
+                fileUri = Uri.fromFile(file);
+            }
+
+            String extension = MimeTypeMap.getFileExtensionFromUrl(Uri.fromFile(file).toString());
+            String mimeType = null;
+            if (extension != null) {
+                mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(Locale.ROOT));
+            }
+            if (mimeType == null) {
+                mimeType = "*/*";
+            }
+
+            Intent openIntent = new Intent(Intent.ACTION_VIEW);
+            openIntent.setDataAndType(fileUri, mimeType);
+            openIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            Intent chooser = Intent.createChooser(openIntent, "Open Document");
+            startActivity(chooser);
+            Toast.makeText(this, "Opening " + (fileName != null ? fileName : "document") + "...", Toast.LENGTH_SHORT).show();
+            return;
+        } catch (Exception ignored) {}
+
+        try {
+            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (downloadsDir != null && !downloadsDir.exists()) downloadsDir.mkdirs();
+
+            String saveName = (fileName != null && !fileName.isEmpty()) ? fileName : file.getName();
+            File destFile = new File(downloadsDir, saveName);
+
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream out = new FileOutputStream(destFile)) {
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                }
+            }
+            Toast.makeText(this, "📁 File downloaded to Downloads folder: " + saveName, Toast.LENGTH_LONG).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "Unable to open or download file: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showMemoDialog() {
@@ -289,6 +504,56 @@ public class DashboardActivity extends AppCompatActivity {
         actvBarangay.setThreshold(1);
         layout.addView(actvBarangay);
 
+        // Attachment Section
+        selectedAttachmentPath = null;
+        selectedAttachmentName = null;
+
+        TextView lblAttachment = new TextView(this);
+        lblAttachment.setText("Document Attachment (Optional):");
+        lblAttachment.setTextSize(13);
+        lblAttachment.setTypeface(null, Typeface.BOLD);
+        lblAttachment.setPadding(0, 16, 0, 8);
+        layout.addView(lblAttachment);
+
+        LinearLayout layoutAttach = new LinearLayout(this);
+        layoutAttach.setOrientation(LinearLayout.HORIZONTAL);
+        layoutAttach.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button btnAttach = new Button(this);
+        btnAttach.setText("📎 Attach File / Doc");
+        btnAttach.setTextSize(12);
+
+        tvSelectedAttachmentInfo = new TextView(this);
+        tvSelectedAttachmentInfo.setText("No document attached");
+        tvSelectedAttachmentInfo.setTextSize(12);
+        tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#6B7280"));
+        tvSelectedAttachmentInfo.setPadding(16, 0, 0, 0);
+        tvSelectedAttachmentInfo.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+
+        btnRemoveAttachment = new Button(this);
+        btnRemoveAttachment.setText("❌");
+        btnRemoveAttachment.setTextSize(12);
+        btnRemoveAttachment.setVisibility(View.GONE);
+        btnRemoveAttachment.setOnClickListener(v -> {
+            selectedAttachmentPath = null;
+            selectedAttachmentName = null;
+            tvSelectedAttachmentInfo.setText("No document attached");
+            tvSelectedAttachmentInfo.setTextColor(Color.parseColor("#6B7280"));
+            btnRemoveAttachment.setVisibility(View.GONE);
+        });
+
+        btnAttach.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(intent, "Select Attachment Document"), REQUEST_CODE_PICK_ATTACHMENT);
+        });
+
+        layoutAttach.addView(btnAttach);
+        layoutAttach.addView(tvSelectedAttachmentInfo);
+        layoutAttach.addView(btnRemoveAttachment);
+        layout.addView(layoutAttach);
+
         builder.setView(layout);
 
         builder.setPositiveButton("SEND BROADCAST", (dialog, which) -> {
@@ -300,7 +565,9 @@ public class DashboardActivity extends AppCompatActivity {
             String targetBrgy = actvBarangay.getText().toString().trim();
             if (targetBrgy.isEmpty()) targetBrgy = "ALL";
 
-            dbHelper.insertMemo(title, message, targetBrgy, targetRole, eventDt);
+            dbHelper.insertMemo(title, message, targetBrgy, targetRole, eventDt, selectedAttachmentPath, selectedAttachmentName);
+            selectedAttachmentPath = null;
+            selectedAttachmentName = null;
             Toast.makeText(this, "📢 Broadcast Sent to Database!", Toast.LENGTH_SHORT).show();
         });
         builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
@@ -313,7 +580,7 @@ public class DashboardActivity extends AppCompatActivity {
             btn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
             btn.setTextColor(Color.parseColor("#4B5563"));
         }
-        activeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0093E9")));
+        activeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#1B5E20")));
         activeBtn.setTextColor(Color.WHITE);
     }
 
@@ -366,8 +633,8 @@ public class DashboardActivity extends AppCompatActivity {
             ivIcon.setImageResource(android.R.drawable.ic_dialog_alert);
             ivIcon.setColorFilter(Color.parseColor("#EF4444"));
         } else {
-            tvStatus.setText("🔵 ONLINE");
-            tvStatus.setTextColor(Color.parseColor("#0093E9"));
+            tvStatus.setText("🟢 ONLINE");
+            tvStatus.setTextColor(Color.parseColor("#1B5E20"));
             cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
             ivIcon.setImageResource(android.R.drawable.ic_menu_mylocation);
             ivIcon.setColorFilter(Color.parseColor("#4B5563"));
@@ -429,7 +696,7 @@ public class DashboardActivity extends AppCompatActivity {
             }
         }
 
-        if (itemsInRow == 1 && currentRow != null) {
+        if (itemsInRow == 1) {
             View spacer = new View(this);
             LinearLayout.LayoutParams spacerParams = new LinearLayout.LayoutParams(0, -2, 1f);
             spacerParams.setMargins(16, 16, 16, 16);
@@ -442,6 +709,8 @@ public class DashboardActivity extends AppCompatActivity {
         TextView tvTitle = findViewById(R.id.tvTitle);
         if (tvTitle != null) tvTitle.setText(bName + " Center");
         currentViewBarangay = bName;
+        currentAdminMode = MODE_LOGS;
+        currentStatusFilter = "Endorsed";
         btnBackToBarangays.setVisibility(View.VISIBLE);
         layoutTabs.setVisibility(View.VISIBLE);
         setTabActive(btnTabEndorsed);
@@ -509,17 +778,35 @@ public class DashboardActivity extends AppCompatActivity {
             stageBadge.setTextColor(Color.WHITE);
             stageBadge.setPadding(24, 8, 24, 8);
             GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setColor(isCompleted ? Color.parseColor("#1565C0") : Color.parseColor("#006C4C"));
+            badgeBg.setColor(isCompleted ? Color.parseColor("#003300") : Color.parseColor("#006C4C"));
             badgeBg.setCornerRadius(16f);
             stageBadge.setBackground(badgeBg);
             card.addView(stageBadge);
 
             TextView tv = new TextView(this);
+            String formattedType = (shiftType != null) ? shiftType.replace("_", " ") : "Shift";
+            if (shiftType != null && shiftType.contains("Night")) {
+                if (!formattedType.contains("5:00 PM")) {
+                    formattedType = "🌙 " + formattedType + " (5:00 PM - 5:00 AM)";
+                } else {
+                    formattedType = "🌙 " + formattedType;
+                }
+            } else if (shiftType != null && shiftType.contains("Day")) {
+                if (!formattedType.contains("6:00 AM")) {
+                    formattedType = "☀️ " + formattedType + " (6:00 AM - 5:00 PM)";
+                } else {
+                    formattedType = "☀️ " + formattedType;
+                }
+            }
+
+            String cleanGps = GpsLocationHelper.cleanLocationString(gps);
+            String siteLabel = cleanGps.startsWith("📍") ? cleanGps : "📍 Site: " + cleanGps;
+
             tv.setText("👤 Worker: " + name +
-                    "\nType: " + (shiftType != null ? shiftType.replace("_", " ") : "Shift") +
+                    "\nType: " + formattedType +
                     "\nStart Date/Time: " + (timeIn != null ? timeIn : "N/A") +
                     (isCompleted ? "\nEnd Date/Time: " + timeOut : "") +
-                    "\n" + (gps != null && gps.startsWith("📍") ? gps : "📍 Site: " + (gps != null ? gps : "N/A")));
+                    "\n" + siteLabel);
             tv.setTextSize(14);
             tv.setTextColor(Color.parseColor("#111827"));
             tv.setTypeface(null, Typeface.BOLD);
@@ -531,7 +818,7 @@ public class DashboardActivity extends AppCompatActivity {
             if (photoPath != null && !photoPath.isEmpty()) {
                 TextView lblStart = new TextView(this);
                 lblStart.setText("📸 Check-In Photo (Start Shift):");
-                lblStart.setTextColor(Color.parseColor("#0093E9"));
+                lblStart.setTextColor(Color.parseColor("#1B5E20"));
                 lblStart.setTypeface(null, Typeface.BOLD);
                 lblStart.setPadding(0, 24, 0, 8);
                 card.addView(lblStart);
@@ -653,7 +940,7 @@ public class DashboardActivity extends AppCompatActivity {
                 public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
                     if (response.isSuccessful() && response.body() != null) {
                         for (com.lgu.attendancesystem.model.User user : response.body()) {
-                            dbHelper.upsertUser(user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getAge(), user.getAddress(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
+                            dbHelper.upsertUserWithId(user.getUserId(), user.getFullName(), user.getRoleCode(), (int) user.getBarangayId(), user.getBirthday(), user.getAge(), user.getContactNumber(), user.getAddress(), user.getCivilStatus(), user.getProfilePhotoPath(), user.getUsername(), user.getPasswordHash());
                         }
                     }
                     renderLocalTeamRoster(brgyId);
@@ -671,48 +958,308 @@ public class DashboardActivity extends AppCompatActivity {
 
     private void renderLocalTeamRoster(long brgyId) {
         layoutContentContainer.removeAllViews();
-        Cursor cursor = brgyId != -1 ? dbHelper.getWorkersForBarangay(brgyId) : null;
+        Cursor cursor = dbHelper.getWorkersForBarangay(brgyId);
 
         if (cursor == null || !cursor.moveToFirst()) {
             if (cursor != null) cursor.close();
             TextView empty = new TextView(this);
-            empty.setText("No workers registered in " + (currentViewBarangay != null ? currentViewBarangay : "Barangay") + ".");
+            empty.setText("No workers registered in " + (currentViewBarangay != null ? currentViewBarangay : "the system") + ".");
             empty.setPadding(0, 16, 0, 0);
             layoutContentContainer.addView(empty);
             return;
         }
 
         do {
+            long targetUserId = cursor.getLong(cursor.getColumnIndexOrThrow("user_id"));
             String name = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
             String role = cursor.getString(cursor.getColumnIndexOrThrow("role_code"));
+            String birthday = cursor.getString(cursor.getColumnIndexOrThrow("birthday"));
             int age = cursor.getInt(cursor.getColumnIndexOrThrow("age"));
+            String contactNumber = cursor.getString(cursor.getColumnIndexOrThrow("contact_number"));
             String address = cursor.getString(cursor.getColumnIndexOrThrow("address"));
+            String civilStatus = cursor.getString(cursor.getColumnIndexOrThrow("civil_status"));
+            String profilePhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("profile_photo_path"));
 
             LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(32, 32, 32, 32);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setPadding(28, 28, 28, 28);
+            card.setGravity(Gravity.CENTER_VERTICAL);
 
             GradientDrawable cardBg = new GradientDrawable();
             cardBg.setColor(Color.WHITE);
             cardBg.setCornerRadius(32f);
-            cardBg.setStroke(2, Color.parseColor("#E5E7EB"));
+            cardBg.setStroke(2, "COORDINATOR".equalsIgnoreCase(role) ? Color.parseColor("#006C4C") : Color.parseColor("#E5E7EB"));
             card.setBackground(cardBg);
 
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.setMargins(16, 16, 16, 16);
+            params.setMargins(16, 12, 16, 12);
             card.setLayoutParams(params);
 
-            TextView tv = new TextView(this);
-            tv.setText("👤 " + name + "\nRole: " + (role != null ? role.replace("_", " ") : "Worker") + "\nAddress: " + address + "\nAge: " + age + " yrs");
-            tv.setTextSize(14);
-            tv.setTextColor(Color.parseColor("#111827"));
-            tv.setTypeface(null, Typeface.BOLD);
-            card.addView(tv);
+            // Profile Photo Image
+            ImageView imgProfile = new ImageView(this);
+            LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(200, 200);
+            imgParams.setMargins(0, 0, 24, 0);
+            imgProfile.setLayoutParams(imgParams);
+            imgProfile.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+            GradientDrawable imgBorder = new GradientDrawable();
+            imgBorder.setCornerRadius(100f);
+            imgBorder.setColor(Color.parseColor("#E5E7EB"));
+            imgProfile.setBackground(imgBorder);
+            imgProfile.setClipToOutline(true);
+
+            if (profilePhotoPath != null && !profilePhotoPath.trim().isEmpty()) {
+                if (profilePhotoPath.startsWith("http")) {
+                    Picasso.get().load(profilePhotoPath).placeholder(android.R.drawable.ic_menu_camera).into(imgProfile);
+                } else {
+                    File imgFile = new File(profilePhotoPath);
+                    if (imgFile.exists()) {
+                        loadImageAsync(imgFile.getAbsolutePath(), imgProfile, 200);
+                    } else {
+                        imgProfile.setImageResource(android.R.drawable.ic_menu_camera);
+                    }
+                }
+            } else {
+                imgProfile.setImageResource(android.R.drawable.ic_menu_camera);
+            }
+
+            // Details Layout
+            LinearLayout detailsLayout = new LinearLayout(this);
+            detailsLayout.setOrientation(LinearLayout.VERTICAL);
+            detailsLayout.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView tvHeader = new TextView(this);
+            tvHeader.setText("👤 " + (name != null ? name : "Unknown Worker"));
+            tvHeader.setTextSize(15);
+            tvHeader.setTypeface(null, Typeface.BOLD);
+            tvHeader.setTextColor(Color.parseColor("#111827"));
+            tvHeader.setPadding(0, 0, 0, 4);
+
+            // Role Badge
+            TextView tvRoleBadge = new TextView(this);
+            String roleDisplay = role != null ? role.replace("_", " ") : "WORKER";
+            tvRoleBadge.setText(roleDisplay);
+            tvRoleBadge.setTextSize(11);
+            tvRoleBadge.setTypeface(null, Typeface.BOLD);
+            tvRoleBadge.setPadding(16, 4, 16, 4);
+            tvRoleBadge.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+            GradientDrawable roleBg = new GradientDrawable();
+            if ("COORDINATOR".equalsIgnoreCase(role)) {
+                roleBg.setColor(Color.parseColor("#006C4C"));
+                tvRoleBadge.setTextColor(Color.WHITE);
+            } else if ("WATCHMAN".equalsIgnoreCase(role)) {
+                roleBg.setColor(Color.parseColor("#003300"));
+                tvRoleBadge.setTextColor(Color.WHITE);
+            } else {
+                roleBg.setColor(Color.parseColor("#F3F4F6"));
+                tvRoleBadge.setTextColor(Color.parseColor("#374151"));
+            }
+            roleBg.setCornerRadius(12f);
+            tvRoleBadge.setBackground(roleBg);
+
+            TextView tvDetails = new TextView(this);
+            String normBday = DatabaseHelper.normalizeBirthday(birthday);
+            int dynamicAge = DatabaseHelper.calculateAge(normBday);
+            if (dynamicAge <= 0) dynamicAge = age;
+
+            tvDetails.setText("Birthday: " + (!"N/A".equalsIgnoreCase(normBday) && !normBday.isEmpty() ? normBday : "N/A") +
+                    "\nAge: " + (dynamicAge > 0 ? dynamicAge + " yrs" : "N/A") +
+                    "\nContact No: " + (contactNumber != null && !contactNumber.isEmpty() ? contactNumber : "N/A") +
+                    "\nAddress: " + (address != null && !address.isEmpty() ? address : "N/A") +
+                    "\nCivil Status: " + (civilStatus != null && !civilStatus.isEmpty() ? civilStatus : "Single"));
+            tvDetails.setTextSize(13);
+            tvDetails.setTextColor(Color.parseColor("#4B5563"));
+            tvDetails.setLineSpacing(3f, 1.1f);
+            tvDetails.setPadding(0, 6, 0, 0);
+
+            Button btnEditWorker = new Button(this);
+            btnEditWorker.setText("✏️ Edit Info");
+            btnEditWorker.setTextSize(12);
+            btnEditWorker.setTextColor(Color.parseColor("#006C4C"));
+            btnEditWorker.setBackgroundColor(Color.TRANSPARENT);
+            btnEditWorker.setPadding(0, 8, 0, 0);
+
+            final long workerIdToEdit = targetUserId;
+            btnEditWorker.setOnClickListener(v -> showEditProfileDialogForUser(workerIdToEdit));
+
+            detailsLayout.addView(tvHeader);
+            detailsLayout.addView(tvRoleBadge);
+            detailsLayout.addView(tvDetails);
+            detailsLayout.addView(btnEditWorker);
+
+            card.addView(imgProfile);
+            card.addView(detailsLayout);
 
             layoutContentContainer.addView(card);
         } while (cursor.moveToNext());
 
         cursor.close();
+    }
+
+    private void showEditProfileDialogForUser(long targetUserId) {
+        Cursor cursor = dbHelper.getUserById(targetUserId);
+        if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor != null) cursor.close();
+            Toast.makeText(this, "Unable to load user profile.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String currentFullName = cursor.getString(cursor.getColumnIndexOrThrow("full_name"));
+        String currentBirthday = cursor.getString(cursor.getColumnIndexOrThrow("birthday"));
+        int currentAge = cursor.getInt(cursor.getColumnIndexOrThrow("age"));
+        String currentContact = cursor.getString(cursor.getColumnIndexOrThrow("contact_number"));
+        String currentAddress = cursor.getString(cursor.getColumnIndexOrThrow("address"));
+        String currentCivilStatus = cursor.getString(cursor.getColumnIndexOrThrow("civil_status"));
+        String currentRole = cursor.getString(cursor.getColumnIndexOrThrow("role_code"));
+        long currentBrgyId = cursor.getLong(cursor.getColumnIndexOrThrow("barangay_id"));
+        String currentPhotoPath = cursor.getString(cursor.getColumnIndexOrThrow("profile_photo_path"));
+        String currentUsername = cursor.getString(cursor.getColumnIndexOrThrow("username"));
+        String currentPassword = cursor.getString(cursor.getColumnIndexOrThrow("password_hash"));
+        cursor.close();
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("👤 Edit Worker Profile");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(40, 24, 40, 24);
+
+        final EditText etFullName = new EditText(this);
+        etFullName.setHint("Full Name");
+        etFullName.setText(currentFullName);
+        layout.addView(etFullName);
+
+        final EditText etBirthday = new EditText(this);
+        etBirthday.setHint("Date of Birth (YYYY-MM-DD)");
+        String normBday = DatabaseHelper.normalizeBirthday(currentBirthday);
+        etBirthday.setText(!"N/A".equals(normBday) ? normBday : "");
+        layout.addView(etBirthday);
+
+        final EditText etAge = new EditText(this);
+        etAge.setHint("Age (Auto-calculated)");
+        etAge.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        int calcAge = DatabaseHelper.calculateAge(normBday);
+        etAge.setText(calcAge > 0 ? String.valueOf(calcAge) : (currentAge > 0 ? String.valueOf(currentAge) : ""));
+        etAge.setFocusable(false);
+        etAge.setClickable(false);
+        layout.addView(etAge);
+
+        etBirthday.setOnClickListener(v -> {
+            int year = 2000;
+            int month = 0;
+            int day = 1;
+
+            String currentInput = etBirthday.getText().toString().trim();
+            String norm = DatabaseHelper.normalizeBirthday(currentInput);
+            if (!"N/A".equals(norm) && norm.length() == 10) {
+                try {
+                    year = Integer.parseInt(norm.substring(0, 4));
+                    month = Integer.parseInt(norm.substring(5, 7)) - 1;
+                    day = Integer.parseInt(norm.substring(8, 10));
+                } catch (Exception ignored) {}
+            }
+
+            DatePickerDialog dpd = new DatePickerDialog(this, (view, selectedYear, selectedMonth, selectedDay) -> {
+                String bdayStr = String.format(Locale.US, "%04d-%02d-%02d", selectedYear, selectedMonth + 1, selectedDay);
+                etBirthday.setText(bdayStr);
+                int age = DatabaseHelper.calculateAge(bdayStr);
+                etAge.setText(String.valueOf(age));
+            }, year, month, day);
+            dpd.show();
+        });
+
+        etBirthday.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                String raw = s.toString().trim();
+                String norm = DatabaseHelper.normalizeBirthday(raw);
+                int age = DatabaseHelper.calculateAge(norm);
+                if (age > 0) {
+                    etAge.setText(String.valueOf(age));
+                }
+            }
+        });
+
+        final EditText etContact = new EditText(this);
+        etContact.setHint("Contact Number");
+        etContact.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        etContact.setText(currentContact != null && !"N/A".equals(currentContact) ? currentContact : "");
+        layout.addView(etContact);
+
+        final EditText etAddress = new EditText(this);
+        etAddress.setHint("Address");
+        etAddress.setText(currentAddress);
+        layout.addView(etAddress);
+
+        TextView lblCivil = new TextView(this);
+        lblCivil.setText("Civil Status:");
+        lblCivil.setPadding(0, 16, 0, 8);
+        layout.addView(lblCivil);
+
+        final Spinner spinnerCivilStatus = new Spinner(this);
+        String[] statuses = {"Single", "Married", "Widowed", "Separated"};
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, statuses);
+        spinnerCivilStatus.setAdapter(adapter);
+        if (currentCivilStatus != null) {
+            for (int i = 0; i < statuses.length; i++) {
+                if (statuses[i].equalsIgnoreCase(currentCivilStatus)) {
+                    spinnerCivilStatus.setSelection(i);
+                    break;
+                }
+            }
+        }
+        layout.addView(spinnerCivilStatus);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.addView(layout);
+        builder.setView(scrollView);
+
+        builder.setPositiveButton("SAVE & UPDATE", (dialog, which) -> {
+            String newFullName = etFullName.getText().toString().trim();
+            String rawBirthday = etBirthday.getText().toString().trim();
+            String newBirthday = DatabaseHelper.normalizeBirthday(rawBirthday);
+            int newAge = DatabaseHelper.calculateAge(newBirthday);
+
+            String newContact = etContact.getText().toString().trim();
+            String newAddress = etAddress.getText().toString().trim();
+            String newCivilStatus = spinnerCivilStatus.getSelectedItem().toString();
+
+            if (newFullName.isEmpty() || newAddress.isEmpty()) {
+                Toast.makeText(this, "Full Name and Address are required!", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            boolean updated = dbHelper.updateUserProfile(targetUserId, newFullName, newBirthday, newAge, newContact, newAddress, newCivilStatus, currentPhotoPath);
+            if (updated) {
+                long brgyId = currentViewBarangay != null ? dbHelper.getBarangayIdByName(currentViewBarangay) : -1;
+                renderLocalTeamRoster(brgyId);
+                Toast.makeText(this, "Profile saved locally!", Toast.LENGTH_SHORT).show();
+
+                String empType = "COORDINATOR".equals(currentRole) ? "LGU Employee" : ("WATCHMAN".equals(currentRole) ? "Security Personnel" : "Community Field Worker");
+                com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(targetUserId, newFullName, empType, currentRole, currentBrgyId, newBirthday, newAge, newContact, newAddress, newCivilStatus, currentPhotoPath, currentUsername, currentPassword);
+                ApiClient.getClient().updateUser("eq." + targetUserId, cloudUser).enqueue(new Callback<List<com.lgu.attendancesystem.model.User>>() {
+                    @Override
+                    public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
+                        if (response.isSuccessful()) {
+                            Toast.makeText(DashboardActivity.this, "Profile updated & synced to cloud!", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(DashboardActivity.this, "Profile saved locally (cloud sync error: " + response.code() + ")", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(Call<List<com.lgu.attendancesystem.model.User>> call, Throwable t) {
+                        Toast.makeText(DashboardActivity.this, "Profile saved locally (network offline)", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } else {
+                Toast.makeText(this, "Failed to update profile locally.", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
+        builder.show();
     }
 
     private void loadGalleryView() {
@@ -821,8 +1368,11 @@ public class DashboardActivity extends AppCompatActivity {
             params.setMargins(16, 16, 16, 16);
             card.setLayoutParams(params);
 
+            String cleanGps = GpsLocationHelper.cleanLocationString(gps);
+            String formattedSite = cleanGps.startsWith("📍") ? cleanGps : "📍 " + cleanGps;
+
             TextView tv = new TextView(this);
-            tv.setText("👤 " + name + " (" + barangay + ")\n📍 GPS Site: " + (gps != null ? gps : "N/A") + "\n⏰ Time: " + timestamp);
+            tv.setText("👤 " + name + " (" + barangay + ")\n" + formattedSite + "\n⏰ Time: " + timestamp);
             tv.setTextSize(14);
             tv.setTextColor(Color.parseColor("#111827"));
             tv.setTypeface(null, Typeface.BOLD);

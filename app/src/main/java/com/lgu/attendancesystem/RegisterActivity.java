@@ -1,6 +1,7 @@
 package com.lgu.attendancesystem;
 
 import android.Manifest;
+import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -19,7 +20,9 @@ import com.lgu.attendancesystem.network.ImgBBClient;
 import com.lgu.attendancesystem.network.ImgBBResponse;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -31,7 +34,6 @@ public class RegisterActivity extends AppCompatActivity {
     private ImageView imgProfilePreview;
     private Bitmap capturedProfileBitmap = null;
     private static final int CAMERA_PROFILE_CODE = 300;
-    private static final String IMGBB_API_KEY = "91787bafe3834b57be4bebab9d403526";
 
     private DatabaseHelper dbHelper;
 
@@ -46,13 +48,43 @@ public class RegisterActivity extends AppCompatActivity {
         Button btnCaptureProfile = findViewById(R.id.btnCaptureProfile);
 
         EditText etName = findViewById(R.id.etRegFullName);
+        EditText etBirthday = findViewById(R.id.etRegBirthday);
         EditText etAge = findViewById(R.id.etRegAge);
+        EditText etContactNo = findViewById(R.id.etRegContactNo);
         EditText etAddress = findViewById(R.id.etRegAddress);
+        Spinner spinnerCivilStatus = findViewById(R.id.spinnerCivilStatus);
         Spinner spinnerRole = findViewById(R.id.spinnerRole);
         Spinner spinnerBarangay = findViewById(R.id.spinnerBarangay);
         EditText etUser = findViewById(R.id.etRegUsername);
         EditText etPass = findViewById(R.id.etRegPassword);
         Button btnRegister = findViewById(R.id.btnSubmitRegister);
+
+        // Date Picker for Birthday
+        etBirthday.setOnClickListener(v -> {
+            Calendar cal = Calendar.getInstance();
+            int year = cal.get(Calendar.YEAR) - 20;
+            int month = cal.get(Calendar.MONTH);
+            int day = cal.get(Calendar.DAY_OF_MONTH);
+
+            DatePickerDialog dpd = new DatePickerDialog(RegisterActivity.this, (view, selectedYear, selectedMonth, selectedDay) -> {
+                String bdayStr = String.format(Locale.US, "%04d-%02d-%02d", selectedYear, selectedMonth + 1, selectedDay);
+                etBirthday.setText(bdayStr);
+
+                Calendar today = Calendar.getInstance();
+                int calcAge = today.get(Calendar.YEAR) - selectedYear;
+                if (today.get(Calendar.DAY_OF_YEAR) < cal.get(Calendar.DAY_OF_YEAR)) {
+                    calcAge--;
+                }
+                if (calcAge < 0) calcAge = 0;
+                etAge.setText(String.valueOf(calcAge));
+            }, year, month, day);
+            dpd.show();
+        });
+
+        // Civil Status Adapter
+        String[] civilStatuses = {"Single", "Married", "Widowed", "Separated"};
+        ArrayAdapter<String> civilAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, civilStatuses);
+        spinnerCivilStatus.setAdapter(civilAdapter);
 
         // Remove HRMO_ADMIN so users cannot register it.
         String[] roles = {"COORDINATOR", "WATCHMAN", "CFW_WORKER"};
@@ -81,14 +113,17 @@ public class RegisterActivity extends AppCompatActivity {
 
         btnRegister.setOnClickListener(v -> {
             String name = etName.getText().toString().trim();
+            String birthday = etBirthday.getText().toString().trim();
             String ageStr = etAge.getText().toString().trim();
+            String contactNo = etContactNo.getText().toString().trim();
             String address = etAddress.getText().toString().trim();
+            String civilStatus = spinnerCivilStatus.getSelectedItem() != null ? spinnerCivilStatus.getSelectedItem().toString() : "Single";
             String role = spinnerRole.getSelectedItem().toString();
             String barangayName = spinnerBarangay.getSelectedItem().toString();
             String user = etUser.getText().toString().trim();
             String pass = etPass.getText().toString().trim();
 
-            if (name.isEmpty() || ageStr.isEmpty() || address.isEmpty() || user.isEmpty() || pass.isEmpty()) {
+            if (name.isEmpty() || birthday.isEmpty() || ageStr.isEmpty() || contactNo.isEmpty() || address.isEmpty() || user.isEmpty() || pass.isEmpty()) {
                 Toast.makeText(this, "Please fill all fields!", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -106,11 +141,11 @@ public class RegisterActivity extends AppCompatActivity {
             btnRegister.setText("Uploading Photo...");
 
             // First upload the image to ImgBB
-            uploadProfileAndRegister(capturedProfileBitmap, name, ageStr, address, role, barangayName, user, pass, btnRegister);
+            uploadProfileAndRegister(capturedProfileBitmap, name, birthday, ageStr, contactNo, address, civilStatus, role, barangayName, user, pass, btnRegister);
         });
     }
 
-    private void uploadProfileAndRegister(Bitmap bitmap, String name, String ageStr, String address, String role, String barangayName, String user, String pass, Button btnRegister) {
+    private void uploadProfileAndRegister(Bitmap bitmap, String name, String birthday, String ageStr, String contactNo, String address, String civilStatus, String role, String barangayName, String user, String pass, Button btnRegister) {
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             bitmap.compress(Bitmap.CompressFormat.JPEG, 95, baos);
@@ -118,7 +153,7 @@ public class RegisterActivity extends AppCompatActivity {
             String base64Image = Base64.encodeToString(imageBytes, Base64.DEFAULT);
 
             ImgBBApi api = ImgBBClient.getClient().create(ImgBBApi.class);
-            Call<ImgBBResponse> call = api.uploadImage(IMGBB_API_KEY, base64Image);
+            Call<ImgBBResponse> call = api.uploadImage(ImgBBClient.API_KEY, base64Image);
 
             call.enqueue(new Callback<ImgBBResponse>() {
                 @Override
@@ -128,37 +163,43 @@ public class RegisterActivity extends AppCompatActivity {
                         photoUrl = response.body().getData().getUrl();
                     }
                     btnRegister.setText("Creating Account...");
-                    registerWithLocalDatabase(name, ageStr, address, role, barangayName, user, pass, photoUrl, btnRegister);
+                    registerWithLocalDatabase(name, birthday, ageStr, contactNo, address, civilStatus, role, barangayName, user, pass, photoUrl, btnRegister);
                 }
 
                 @Override
                 public void onFailure(Call<ImgBBResponse> call, Throwable t) {
                     btnRegister.setText("Creating Account...");
-                    registerWithLocalDatabase(name, ageStr, address, role, barangayName, user, pass, "", btnRegister);
+                    registerWithLocalDatabase(name, birthday, ageStr, contactNo, address, civilStatus, role, barangayName, user, pass, "", btnRegister);
                 }
             });
         } catch (Exception e) {
             btnRegister.setText("Creating Account...");
-            registerWithLocalDatabase(name, ageStr, address, role, barangayName, user, pass, "", btnRegister);
+            registerWithLocalDatabase(name, birthday, ageStr, contactNo, address, civilStatus, role, barangayName, user, pass, "", btnRegister);
         }
     }
 
-    private void registerWithLocalDatabase(String name, String ageStr, String address, String role, String barangayName, String user, String pass, String photoUrl, Button btnRegister) {
-        long barangayId = dbHelper.getBarangayIdByName(barangayName);
-        if (barangayId == -1) barangayId = 1;
+    private void registerWithLocalDatabase(String name, String birthday, String ageStr, String contactNo, String address, String civilStatus, String role, String barangayName, String user, String pass, String photoUrl, Button btnRegister) {
+        long brgyIdTemp = dbHelper.getBarangayIdByName(barangayName);
+        if (brgyIdTemp == -1) brgyIdTemp = 1;
+        final long barangayId = brgyIdTemp;
 
-        int age = 0;
-        try { age = Integer.parseInt(ageStr); } catch (Exception ignored) {}
+        int parsedAge = 0;
+        try { parsedAge = Integer.parseInt(ageStr); } catch (Exception ignored) {}
+        final int age = parsedAge;
 
         String empType = role.equals("COORDINATOR") ? "LGU Employee" : (role.equals("WATCHMAN") ? "Security Personnel" : "Community Field Worker");
 
-        boolean success = dbHelper.insertUser(name, role, (int) barangayId, age, address, photoUrl, user, pass);
+        boolean success = dbHelper.insertUser(name, role, (int) barangayId, birthday, age, contactNo, address, civilStatus, photoUrl, user, pass);
         if (success) {
-            // SYNC TO SUPABASE CLOUD API (Note: user_id is omitted so Supabase auto-increments it)
-            com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(name, empType, role, barangayId, age, address, photoUrl, user, pass);
+            // SYNC TO SUPABASE CLOUD API
+            com.lgu.attendancesystem.model.User cloudUser = new com.lgu.attendancesystem.model.User(name, empType, role, barangayId, birthday, age, contactNo, address, civilStatus, photoUrl, user, pass);
             com.lgu.attendancesystem.network.ApiClient.getClient().registerUser(cloudUser).enqueue(new Callback<>() {
                 @Override
                 public void onResponse(Call<List<com.lgu.attendancesystem.model.User>> call, Response<List<com.lgu.attendancesystem.model.User>> response) {
+                    if (response.isSuccessful() && response.body() != null && !response.body().isEmpty()) {
+                        com.lgu.attendancesystem.model.User created = response.body().get(0);
+                        dbHelper.upsertUserWithId(created.getUserId(), name, role, (int) barangayId, birthday, age, contactNo, address, civilStatus, photoUrl, user, pass);
+                    }
                     Toast.makeText(RegisterActivity.this, "Registration Successful & Synced to Cloud!", Toast.LENGTH_SHORT).show();
                     finish();
                 }
@@ -179,9 +220,12 @@ public class RegisterActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == CAMERA_PROFILE_CODE && resultCode == RESULT_OK && data != null) {
-            capturedProfileBitmap = (Bitmap) data.getExtras().get("data");
-            imgProfilePreview.setImageBitmap(capturedProfileBitmap);
+        if (requestCode == CAMERA_PROFILE_CODE && resultCode == RESULT_OK && data != null && data.getExtras() != null) {
+            Object bitmapObj = data.getExtras().get("data");
+            if (bitmapObj instanceof Bitmap) {
+                capturedProfileBitmap = (Bitmap) bitmapObj;
+                imgProfilePreview.setImageBitmap(capturedProfileBitmap);
+            }
         }
     }
 }
